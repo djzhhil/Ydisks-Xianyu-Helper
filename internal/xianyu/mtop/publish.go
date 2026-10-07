@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -291,64 +290,63 @@ func (c *ClientImpl) RecommendPublishCategory(ctx context.Context, cookiesStr, k
 	return category, updated, nil
 }
 
-// uploadPublishImage 封装upload发布图片业务协调。
+// uploadPublishImage 使用 c 的 HTTP 客户端上传 img 原始图片，ctx 控制取消和超时。
+// cookiesStr 是仅用于请求的明文会话凭据；返回图片地址、响应更新的凭据和上传错误，调用方负责安全保存凭据。
+// 上传名由图片内容生成，避免 URL 或本地原文件名触发平台长度限制；不修改 img 的源文件名和图片字节。
 func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, img PublishImage) (uploadedImage, string, error) {
-	// hc 用于本次流程后续判断的hc
+	// hc 为本次图片上传设置独立的 60 秒 HTTP 超时。
 	hc := c.httpClientWithTimeout(60 * time.Second)
 	if img.ContentType == "" {
 		img.ContentType = "application/octet-stream"
 	}
-	if img.Filename == "" {
-		img.Filename = "image"
-	}
-	// body 用于本次流程后续判断的请求体
+	// body 保存单张图片的 multipart 请求体，不修改调用方的数据切片。
 	var body bytes.Buffer
-	// mw 用于本次流程后续判断的mw
+	// mw 负责生成本次请求独立的 multipart 边界。
 	mw := multipart.NewWriter(&body)
-	// header 用于本次流程后续判断的header
+	// header 使用内容识别的短文件名，并保留上游提供的媒体类型。
 	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf("form-data; name=\"file\"; filename=\"%s\"", escapeMultipartFilename(filepath.Base(img.Filename))))
+	header.Set("Content-Disposition", fmt.Sprintf("form-data; name=\"file\"; filename=\"%s\"", shortUploadImageFilename(img.Data)))
 	header.Set("Content-Type", img.ContentType)
-	// part、err 用于本次流程后续判断的part、err
+	// part 是名为 file 的文件字段；err 表示 multipart 字段创建失败。
 	part, err := mw.CreatePart(header)
 	if err != nil {
 		return uploadedImage{}, cookiesStr, err
 	}
-	if // err 用于本次流程后续判断的err
+	if // err 表示当前 multipart 编码或上传响应解码失败。
 	_, err := part.Write(img.Data); err != nil {
 		return uploadedImage{}, cookiesStr, err
 	}
-	if // err 用于本次流程后续判断的err
+	if // err 表示当前 multipart 编码或上传响应解码失败。
 	err := mw.Close(); err != nil {
 		return uploadedImage{}, cookiesStr, err
 	}
-	// u 用于本次流程后续判断的u
+	// u 保存固定的平台媒体上传地址，避免把来源图片地址用于上传目标。
 	u, _ := url.Parse(UploadMediaAPI)
-	// q 用于本次流程后续判断的q
+	// q 保存平台上传接口所需的目录、应用和编码参数。
 	q := u.Query()
 	q.Set("floderId", "0")
 	q.Set("appkey", "xy_chat")
 	q.Set("_input_charset", "utf-8")
 	u.RawQuery = q.Encode()
-	// req、err 用于本次流程后续判断的req、err
+	// req 绑定调用方取消上下文；err 表示上传请求构造失败。
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), &body)
 	if err != nil {
 		return uploadedImage{}, cookiesStr, err
 	}
-	// requestCookies 用于本次流程后续判断的请求Cookies
+	// requestCookies 是按上传目标作用域选取的明文 Cookie，仅用于请求头。
 	_, requestCookies := mtopRequestCookies(ctx, cookiesStr, "https://www.goofish.com/", u.String())
 	req.Header.Set("content-type", mw.FormDataContentType())
 	setBrowserHeaders(req, requestCookies)
 	req.Header.Set("accept", "*/*")
-	// resp、err 用于本次流程后续判断的resp、err
+	// resp 是平台上传响应；err 表示网络失败，上传方保留原会话凭据。
 	resp, err := hc.Do(req)
 	if err != nil {
 		return uploadedImage{}, cookiesStr, fmt.Errorf("上传商品图片失败: %w", err)
 	}
 	defer resp.Body.Close()
-	// updated 用于本次流程后续判断的updated
+	// updated 合并上传响应中的 Cookie 更新，仅回传给凭据管理调用方。
 	updated := absorbMTopResponseCookies(ctx, cookiesStr, resp)
-	// raw、err 用于本次流程后续判断的raw、err
+	// raw 是经过大小限制的响应体；err 表示读取失败。
 	raw, err := readMTopBody(resp)
 	if err != nil {
 		return uploadedImage{}, updated, err
@@ -356,18 +354,18 @@ func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return uploadedImage{}, updated, fmt.Errorf("上传商品图片失败: http=%d body=%s", resp.StatusCode, truncate(string(raw), 240))
 	}
-	// decoded 用于本次流程后续判断的decoded
+	// decoded 保存平台历史多种成功响应形状，后续统一提取图片地址。
 	var decoded map[string]any
-	if // err 用于本次流程后续判断的err
+	if // err 表示当前 multipart 编码或上传响应解码失败。
 	err := json.Unmarshal(raw, &decoded); err != nil {
 		return uploadedImage{}, updated, fmt.Errorf("解析图片上传响应失败: %w (body=%s)", err, truncate(string(raw), 240))
 	}
-	// obj 用于本次流程后续判断的obj
+	// obj 优先读取 object 字段，并兼容 data 字段中的图片结果。
 	obj := mapFromAny(decoded["object"])
 	if obj == nil {
 		obj = mapFromAny(decoded["data"])
 	}
-	// imageURL 用于本次流程后续判断的图片URL
+	// imageURL 是平台返回的资源地址；缺失时上层必须停止后续发布。
 	imageURL := mtopString(obj["url"])
 	if imageURL == "" {
 		imageURL = mtopString(decoded["url"])
@@ -375,10 +373,10 @@ func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, 
 	if imageURL == "" {
 		return uploadedImage{}, updated, fmt.Errorf("图片上传响应缺少 url: %s", truncate(string(raw), 240))
 	}
-	// width、height 用于本次流程后续判断的width、height
+	// width、height 是平台返回的像素尺寸；缺失时从原图读取。
 	width, height := parsePix(mtopString(obj["pix"]))
 	if width == 0 || height == 0 {
-		if // cfg、err 用于本次流程后续判断的cfg、err
+		if // cfg 保存可解码图片的像素尺寸；err 表示尺寸识别失败，沿用默认尺寸。
 		cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err == nil {
 			width, height = cfg.Width, cfg.Height
 		}
