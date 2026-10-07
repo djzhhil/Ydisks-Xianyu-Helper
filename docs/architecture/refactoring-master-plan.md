@@ -81,6 +81,8 @@ git diff --check
 
 ## 后续窄范围安全修复记录
 
+- 2026-10-07（图片上传文件名修复）：共享图片上传入口不再把 CDN 或本地原文件名写入 multipart；依据图片内容生成固定短 ASCII 名称，覆盖商品主图、规格图与聊天图片，未知内容保持无扩展名兼容，不转码、不改变 Content-Type、Cookie 处理、发布节流、重试或不确定结果隔离。新增真实 multipart 回归覆盖长 CDN 名、中文路径、空名、错误扩展名、六类内容签名与三种调用入口；同一测试旧实现失败、修复后通过。`make cover` 全库通过（未设置 `RUN_BROWSER_INTEGRATION=1`，Go statement 81.4%，短名函数 100%）；`make cover-frontend` 550 测试通过、statement 79.08%；`make cover-browser` 使用 `RUN_BROWSER_INTEGRATION=1` 单独复核通过、statement 64.2%（首次与全库测试并行时原有浏览器拖动时长断言超时，保留失败日志，未改冻结代码或断言）。`make comments architecture api-check vet`、golangci-lint 0 issues、前端构建、服务构建与 `git diff --check` 通过。未修改数据库/HTTP 契约、自动发货绑定、冻结 CAPTCHA 或六阶段状态，未增加注释基线；本次尚未调用真实平台上传/商品发布，平台接受短名仍需在线验收。
+
 - 2026-10-03（发布门禁修复）：将订单卡片跳转链接解析函数 `extractOrderIDFromContent` 从 `internal/automation/events.go` 原样移到同包 `events_order_links.go`，补全函数和订单号局部变量的语义注释。原文件 805 行超过永久 800 行门禁，拆分后 783 行；函数逻辑、调用与测试不变，不修改自动化业务、冻结 CAPTCHA、门禁或六阶段状态。`make architecture` 及全库 `make cover` 通过；后者未设置 `RUN_BROWSER_INTEGRATION=1`，Go statement 81.4%。
 
 - 2026-09-20（订单批量同步详情风控修复，本地未发布）：批量“一键同步订单”现在只调用已售订单列表接口，直接写回列表提供的订单号、商品、买家、时间、状态、数量、金额、收货信息和砍价标记，并继续执行缺失订单清理；不再扫描本地订单游标或批量请求订单详情，因此列表同步不会因详情接口风控失败。详情中的 `spec_name`、`spec_value` 等列表缺失字段仍由单订单刷新或自动发货准备阶段按需补全，自动发货的规格匹配链路未改变。旧任务结果中的详情统计字段保留兼容形状并在批量列表同步中固定为零。新增批量详情调用次数为零、无本地详情游标读取及列表字段落库回归；`go test ./... -count=1`、`go vet ./internal/application/orders`、`make comments` 与 `git diff --check` 通过。未修改数据库 schema、HTTP/OpenAPI、冻结 CAPTCHA 或六阶段状态，未调用真实账号平台。
