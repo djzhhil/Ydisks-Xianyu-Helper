@@ -264,32 +264,6 @@ func (c *ClientImpl) PublishItem(ctx context.Context, cookiesStr string, req Pub
 	return c.publishItemOnce(publishCtx, currentCookies, req, uploaded, uploadedSpecImages, category)
 }
 
-// RecommendPublishCategory 根据关键词调用闲鱼推荐接口，返回可直接用于发布的完整类目。
-func (c *ClientImpl) RecommendPublishCategory(ctx context.Context, cookiesStr, keyword string) (PublishCategory, string, error) {
-	keyword = strings.TrimSpace(keyword)
-	if keyword == "" {
-		return PublishCategory{}, cookiesStr, errors.New("类目关键词不能为空")
-	}
-	// data、updated、err 用于本次流程后续判断的data、updated、err
-	data, updated, err := c.recommendPublishCategory(ctx, cookiesStr, keyword, keyword, nil)
-	if err != nil {
-		return PublishCategory{}, updated, err
-	}
-	// cat 用于本次流程后续判断的cat
-	cat := mapFromAny(data["categoryPredictResult"])
-	// category 用于本次流程后续判断的分类
-	category := PublishCategory{
-		CatID:        strings.TrimSpace(mtopString(cat["catId"])),
-		CatName:      strings.TrimSpace(mtopString(cat["catName"])),
-		ChannelCatID: strings.TrimSpace(mtopString(cat["channelCatId"])),
-		TBCatID:      strings.TrimSpace(mtopString(cat["tbCatId"])),
-	}
-	if !validPublishCategory(category) {
-		return PublishCategory{}, updated, fmt.Errorf("%w: 推荐结果缺少完整类目路径", ErrPublishCategoryUnrecognized)
-	}
-	return category, updated, nil
-}
-
 // uploadPublishImage 使用 c 的 HTTP 客户端上传 img 原始图片，ctx 控制取消和超时。
 // cookiesStr 是仅用于请求的明文会话凭据；返回图片地址、响应更新的凭据和上传错误，调用方负责安全保存凭据。
 // 上传名由图片内容生成，避免 URL 或本地原文件名触发平台长度限制；不修改 img 的源文件名和图片字节。

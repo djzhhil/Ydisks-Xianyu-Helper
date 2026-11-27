@@ -92,6 +92,7 @@ func (s *Server) mountCookieExchangeRoutes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(cookieExchangeNoStore)
 		r.Use(s.Auth.Middleware)
+		r.Use(auth.RejectAPIKey)
 		r.Use(auth.RequireAuth)
 		r.Get("/api/v1/integrations/accounts/{account_id}/cookie-snapshot", s.cookieExchangeSnapshot)
 		r.Post("/api/v1/integrations/accounts/{account_id}/cookie-updates", s.cookieExchangeUpdates)

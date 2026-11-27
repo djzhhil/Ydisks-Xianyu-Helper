@@ -11,12 +11,20 @@ type AccountSummary struct {
 	ID string
 	// UserID 是账号所属的本地用户标识。
 	UserID int64
-	// AutoConfirm 表示账号是否启用自动确认收货。
+	// AutoConfirm 表示账号是否开启自动发货总开关（库字段 auto_confirm，付款后自动发卡密或发货模板）。
 	AutoConfirm bool
 	// AutoConsign 表示自动发货后是否自动转已发货。
 	AutoConsign bool
 	// AutoBargain 表示砍价“待刀成”阶段是否自动调用免拼接口。
 	AutoBargain bool
+	// ConsignProofMode 是确认发货携带凭证的模式（delivery/fixed/none）。
+	ConsignProofMode string
+	// ConsignProofText 是固定文字模式下提交给平台的用户自填文字，不含卡密或平台凭证。
+	ConsignProofText string
+	// ManualTakeoverMinutes 是人工回复后会话暂停自动回复的分钟数；0 表示关闭。
+	ManualTakeoverMinutes int
+	// ManualTakeoverScope 是人工介入暂停范围（ai/all）。
+	ManualTakeoverScope string
 	// Remark 是用户为账号设置的备注。
 	Remark string
 	// PauseDuration 是账号暂停时长，单位为分钟。

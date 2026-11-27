@@ -313,16 +313,21 @@ export interface ShippingVariant {
   custom_variables?: Record<string, string>;
 }
 
+/** 关键词匹配模式；历史 fuzzy/exact 响应在适配边界统一归一为 contains。 */
+export type ReplyMatchType = 'contains' | 'regexp';
+
 /** 由当前 feature adapter 归一后的 ReplyRule UI 模型；不直接暴露 HTTP DTO。 */
 export interface ReplyRule {
   /** 回复规则标识。 */
   id: string;
-  /** 触发关键词。 */
+  /** 兼容旧接口的首个表达式；始终与 expressions 的首项保持一致。 */
   keyword: string;
+  /** 按 OR 语义依次匹配的关键词或正则表达式。 */
+  expressions: string[];
+  /** 关键词匹配方式，contains 表示包含匹配，regexp 表示正则表达式。 */
+  match_type: ReplyMatchType;
   /** 回复正文。 */
   reply_content: string;
-  /** 关键词匹配方式。 */
-  match_type: 'exact' | 'fuzzy';
   /** 规则是否启用。 */
   enabled: boolean;
   /** 规则限定的商品标识；多选规则取 item_ids 的首项以保持单值语义。 */
@@ -333,6 +338,10 @@ export interface ReplyRule {
   type?: 'text' | 'image';
   /** 图片回复地址。 */
   image_url?: string;
+  /** 图片库图片主键；0 或缺省表示未使用图片库，与 image_url 互斥。 */
+  library_image_id?: number;
+  /** 命中时是否通知人工客服，并让会话进入人工介入暂停窗口；缺省视为 false。 */
+  notify_manual?: boolean;
 }
 
 /** 由当前 feature adapter 归一后的 DefaultReply UI 模型；不直接暴露 HTTP DTO。 */
@@ -347,6 +356,86 @@ export interface DefaultReply {
   reply_once: boolean;
   /** 默认图片回复地址。 */
   reply_image_url?: string;
+  /** 默认回复使用的图片库图片主键；0 或缺省表示未使用，与 reply_image_url 互斥。 */
+  reply_library_image_id?: number;
+}
+
+/** 商品首次回复规则的 UI 模型，由 feature adapter 从 HTTP DTO 归一得到。 */
+export interface ItemGreetingRule {
+  /** 规则主键；新建草稿为 0。 */
+  id: number;
+  /** 规则所属账号标识。 */
+  cookie_id: string;
+  /** 规则备注名。 */
+  name: string;
+  /** 规则是否生效。 */
+  enabled: boolean;
+  /** 首次回复文字，可含 {send_user_name} 等变量。 */
+  reply_content: string;
+  /** 首次回复图片地址，可为空串。 */
+  reply_image_url: string;
+  /** 首次回复使用的图片库图片主键；0 表示未使用，与 reply_image_url 互斥。 */
+  reply_library_image_id: number;
+  /** 规则覆盖的商品标识集合。 */
+  item_ids: string[];
+}
+
+/** Agent 访问令牌写入命令：retain 保留已保存令牌，replace 用新值替换，clear 清空。 */
+export type AgentReplyTokenAction = 'retain' | 'replace' | 'clear';
+
+/** 账号 Agent 回复配置的 UI 模型；访问令牌明文永远不会出现在其中，只有 token_configured。 */
+export interface AgentReplySettings {
+  /** 配置所属账号标识。 */
+  cookie_id: string;
+  /** 是否启用 Agent 回复。 */
+  enabled: boolean;
+  /** 外部 Agent 的 http(s) 地址。 */
+  endpoint_url: string;
+  /** 是否已保存访问令牌。 */
+  token_configured: boolean;
+  /** 单次请求超时秒数。 */
+  request_timeout_seconds: number;
+  /** 单轮对话总时长上限秒数。 */
+  max_session_seconds: number;
+  /** message 事件是否携带买家在当前商品下的本地订单阶段；默认关闭。 */
+  order_context_enabled: boolean;
+}
+
+/** 保存或测试 Agent 回复配置时提交的表单载荷；token_value 只在 token_action 为 replace 时有意义。 */
+export interface AgentReplyPayload {
+  /** 是否启用 Agent 回复。 */
+  enabled: boolean;
+  /** 外部 Agent 地址。 */
+  endpoint_url: string;
+  /** 单次请求超时秒数。 */
+  request_timeout_seconds: number;
+  /** 单轮对话总时长上限秒数。 */
+  max_session_seconds: number;
+  /** 是否在 message 事件中携带买家订单阶段；连接测试不使用该字段。 */
+  order_context_enabled: boolean;
+  /** 访问令牌写入命令。 */
+  token_action: AgentReplyTokenAction;
+  /** 新访问令牌明文，只存在于表单草稿和单次请求中。 */
+  token_value: string;
+}
+
+/** Agent 连接测试的诊断状态。 */
+export type AgentReplyTestStatus = 'ok' | 'http_error' | 'invalid_response' | 'unreachable';
+
+/** Agent 连接测试的诊断结果，不含 Agent 响应正文。 */
+export interface AgentReplyTestResult {
+  /** 诊断状态。 */
+  status: AgentReplyTestStatus;
+  /** Agent 的 HTTP 状态码；未到达时为 0。 */
+  status_code: number;
+  /** 请求耗时毫秒数。 */
+  duration_ms: number;
+  /** Agent 是否声明接手。 */
+  handled: boolean;
+  /** Agent 是否声明仍在处理。 */
+  working: boolean;
+  /** 响应携带的回复条数。 */
+  reply_count: number;
 }
 
 /** 自动化规则动作的原始具名 DTO。 */
@@ -467,6 +556,8 @@ export interface KeywordTypedResponse extends KeywordItemResponse {
   type: 'text' | 'image';
   /** 图片回复地址。 */
   image_url: string;
+  /** 图片库图片主键；0 表示未使用。 */
+  library_image_id?: number;
 }
 
 /** 指定商品回复项响应。 */

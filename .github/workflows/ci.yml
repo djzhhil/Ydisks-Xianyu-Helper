@@ -47,6 +47,9 @@ jobs:
       - name: 检查 OpenAPI 路由与规范
         run: go run ./tools/apicheck
 
+      - name: 检查文档与代码一致性
+        run: go run ./tools/docscheck
+
       - name: 运行 go vet
         run: go vet ./...
 
@@ -61,6 +64,25 @@ jobs:
 
       - name: 运行 server 并发 smoke race
         run: make test-server-race
+
+  smoke:
+    name: 冒烟测试
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v6
+
+      - name: 配置 Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 Playwright 驱动、Chromium 与系统依赖
+        run: go run ./cmd/browser-install -with-deps
+
+      - name: 运行冒烟测试（真实二进制 + 临时 SQLite）
+        run: make smoke
 
   frontend:
     name: React 前端检查

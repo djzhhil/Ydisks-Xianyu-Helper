@@ -3,7 +3,7 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: build build-int build-browser-install build-tray test test-server test-server-race test-multidb test-int vet lint architecture api-generate api-check cover cover-browser cover-frontend tidy frontend fmt comments check
+.PHONY: smoke build build-int build-browser-install build-tray test test-server test-server-race test-multidb test-int vet lint architecture api-generate api-check docs-check cover cover-browser cover-frontend tidy frontend fmt comments check
 
 ## build: 编译 server（默认，跳过 integration build tag）
 build:
@@ -43,6 +43,12 @@ test-multidb:
 test-int:
 	$(GO) test -tags integration ./...
 
+## smoke: 构建真实二进制并启动，验证健康检查、初始化、登录、核心列表接口、前端首页和优雅退出（默认保留 Chromium；确认不可用时 SMOKE_NO_BROWSER=1）
+smoke:
+	@dir=$$(mktemp -d) && trap 'rm -rf "$$dir"' EXIT && \
+	$(GO) build -o "$$dir/xianyu-server" ./cmd/server && \
+	$(GO) run ./tools/smoke -bin "$$dir/xianyu-server" $(if $(SMOKE_NO_BROWSER),-no-browser,)
+
 ## vet: go vet
 vet:
 	$(GO) vet ./...
@@ -58,6 +64,10 @@ architecture:
 ## api-generate: 从 OpenAPI 唯一契约源生成只读 TypeScript transport 类型
 api-generate:
 	npm run api:generate --prefix frontend
+
+## docs-check: 校验 docs/wiki 与代码事实（参数、环境变量、数值上限、中英文对齐）一致
+docs-check:
+	$(GO) run ./tools/docscheck
 
 ## api-check: 校验 OpenAPI 规范、版本化路由登记和生成 TypeScript 产物漂移
 api-check:
@@ -98,4 +108,4 @@ comments:
 	node frontend/scripts/check-comments.mjs --mode check --root frontend
 
 ## check: 本地提交前全套检查（fmt + vet + lint + test）
-check: fmt architecture api-check vet lint test comments
+check: fmt architecture api-check docs-check vet lint test comments

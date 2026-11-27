@@ -32,12 +32,20 @@ type cookieSummaryResponse struct {
 	HasCookie bool `json:"has_cookie"`
 	// Enabled 表示账号是否允许运行。
 	Enabled bool `json:"enabled"`
-	// AutoConfirm 表示是否自动确认订单。
+	// AutoConfirm 表示账号是否开启自动发货总开关（库字段 auto_confirm，付款后自动发卡密或发货模板）；不是确认发货开关。
 	AutoConfirm bool `json:"auto_confirm"`
 	// AutoConsign 表示自动发货后是否自动转已发货。
 	AutoConsign bool `json:"auto_consign"`
 	// AutoBargain 表示砍价“待刀成”阶段是否自动免拼。
 	AutoBargain bool `json:"auto_bargain"`
+	// ConsignProofMode 是确认发货携带凭证的模式：delivery 卡密/模板全文，fixed 固定文字，none 不携带。
+	ConsignProofMode string `json:"consign_proof_mode"`
+	// ConsignProofText 是固定文字模式下提交给平台的用户自填文字。
+	ConsignProofText string `json:"consign_proof_text"`
+	// ManualTakeoverMinutes 是人工回复后会话暂停自动回复的分钟数；0 表示关闭。
+	ManualTakeoverMinutes int `json:"manual_takeover_minutes"`
+	// ManualTakeoverScope 是人工介入暂停范围：ai 只暂停 Agent 与 AI，all 暂停全部自动回复。
+	ManualTakeoverScope string `json:"manual_takeover_scope"`
 	// Remark 是账号备注。
 	Remark string `json:"remark"`
 	// PauseDuration 是自动回复暂停时长，单位为分钟。

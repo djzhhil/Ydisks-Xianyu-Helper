@@ -1,4 +1,10 @@
 // models 保存本 feature adapter 输出的 UI 模型；这些模型不直接代表 HTTP DTO。
+/** 确认发货携带凭证的模式：delivery 卡密/模板全文，fixed 固定文字，none 不携带。 */
+export type ConsignProofMode = 'delivery' | 'fixed' | 'none';
+
+/** 人工介入暂停范围：ai 只暂停 Agent 与 AI 回复，all 暂停全部自动回复。 */
+export type ManualTakeoverScope = 'ai' | 'all';
+
 /** 由当前 feature adapter 归一后的 AccountDetail UI 模型；不直接暴露 HTTP DTO。 */
 export interface AccountDetail {
   /** 闲鱼账号稳定标识。 */
@@ -13,6 +19,14 @@ export interface AccountDetail {
   auto_consign: boolean;
   /** 砍价“待刀成”阶段是否自动调用免拼接口。 */
   auto_bargain: boolean;
+  /** 确认发货携带凭证的模式；adapter 已归一，缺失时按 delivery 处理。 */
+  consign_proof_mode?: ConsignProofMode;
+  /** 固定文字模式下提交给平台的用户自填文字。 */
+  consign_proof_text?: string;
+  /** 人工回复买家后该会话暂停自动回复的分钟数；adapter 已归一，0 表示关闭。 */
+  manual_takeover_minutes?: number;
+  /** 人工介入暂停范围；adapter 已归一，缺失时按 ai 处理。 */
+  manual_takeover_scope?: ManualTakeoverScope;
   /** 用户为账号设置的备注。 */
   remark?: string;
   /** 自动回复暂停时长，单位为分钟。 */
@@ -43,6 +57,8 @@ export interface AccountDetail {
   runtime_connected?: boolean;
   /** 运行状态快照的更新时间。 */
   runtime_updated_at?: string;
+  /** 定时续期被平台要求安全验证且尚未完成；为真时账号卡片展示“完成安全验证”入口。 */
+  verification_pending?: boolean;
   // AI设置
   /** 是否启用账号 AI 回复。 */
   ai_enabled?: boolean;
@@ -123,10 +139,29 @@ export interface AIReplySettings {
   max_bargain_rounds: number;
   /** 自定义提示词。 */
   custom_prompts: string;
+  /** AI 工作模式。 */
+  ai_mode: 'bargain_only' | 'full_service';
+  /** 是否向 AI 提供买家在当前商品下的本地订单阶段；默认关闭。 */
+  order_context_enabled: boolean;
 }
 
 /** 由当前 feature adapter 归一后的 NotificationChannelType UI 模型；不直接暴露 HTTP DTO。 */
-export type NotificationChannelType = 'dingtalk' | 'feishu' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email';
+export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email';
+
+/** notificationChannelTypeLabel 把账号编辑页的通知渠道类型转换为用户可读名称；未知类型保持原值便于诊断。 */
+export const notificationChannelTypeLabel = (type: NotificationChannelType | string): string => {
+  switch (type) {
+    case 'dingtalk': return '钉钉机器人';
+    case 'feishu': return '飞书群机器人';
+    case 'feishu_app': return '飞书机器人（扫码）';
+    case 'bark': return 'Bark';
+    case 'webhook': return '自定义 Webhook';
+    case 'wechat': return '企业微信机器人';
+    case 'telegram': return 'Telegram';
+    case 'email': return '邮件';
+    default: return String(type);
+  }
+};
 /** 由当前 feature adapter 归一后的 NotificationEventType UI 模型；不直接暴露 HTTP DTO。 */
 export type NotificationEventType =
   | 'account_offline'
@@ -136,6 +171,8 @@ export type NotificationEventType =
   | 'token_renewal'
   | 'delivery_result'
   | 'manual_intervention_required'
+  | 'chat_manual_requested'
+  | 'chat_message_received'
   | 'system_error';
 
 /** 由当前 feature adapter 归一后的 NotificationChannel UI 模型；不直接暴露 HTTP DTO。 */
@@ -182,6 +219,14 @@ export interface AccountSummaryResponse {
   auto_consign: boolean;
   /** 砍价“待刀成”阶段是否自动调用免拼接口。 */
   auto_bargain: boolean;
+  /** 确认发货凭证模式；旧后端可能缺失。 */
+  consign_proof_mode?: string;
+  /** 固定文字模式的凭证文本；旧后端可能缺失。 */
+  consign_proof_text?: string;
+  /** 人工介入暂停分钟数；旧后端可能缺失。 */
+  manual_takeover_minutes?: number;
+  /** 人工介入暂停范围；旧后端可能缺失。 */
+  manual_takeover_scope?: string;
   /** 账号备注。 */
   remark: string;
   /** 自动回复暂停时长，单位为分钟。 */
@@ -276,6 +321,10 @@ export interface AIReplySettingsResponse {
   max_bargain_rounds: number;
   /** 自定义提示词。 */
   custom_prompts: string;
+  /** AI 工作模式。 */
+  ai_mode: 'bargain_only' | 'full_service';
+  /** 是否向 AI 提供买家在当前商品下的本地订单阶段；默认关闭。 */
+  order_context_enabled: boolean;
 }
 
 /** 通知绑定列表中的单条记录。 */
@@ -408,6 +457,15 @@ export interface QRLoginGenerateResponse {
   qr_code_url: string;
   /** 可选的提示文本。 */
   message?: string;
+}
+
+/** 续期安全验证会话创建响应；会话沿用二维码登录的状态轮询与完成接口。 */
+/** 由当前 feature adapter 归一后的 CredentialVerificationResponse UI 模型；不直接暴露 HTTP DTO。 */
+export interface CredentialVerificationResponse {
+  /** 验证会话是否已创建。 */
+  success: boolean;
+  /** 验证会话标识，交给二维码状态轮询继续使用。 */
+  session_id: string;
 }
 
 /** 二维码登录状态响应。 */

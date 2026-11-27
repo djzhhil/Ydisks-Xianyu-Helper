@@ -13,6 +13,8 @@ import (
 
 	"xianyu-go/internal/account"
 	"xianyu-go/internal/adapter"
+	accountapp "xianyu-go/internal/application/account"
+	apikeyapp "xianyu-go/internal/application/apikey"
 	lifecycleapp "xianyu-go/internal/application/lifecycle"
 	orderapp "xianyu-go/internal/application/orders"
 	"xianyu-go/internal/auth"
@@ -21,6 +23,7 @@ import (
 	"xianyu-go/internal/composition"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/engine"
+	"xianyu-go/internal/logging"
 	"xianyu-go/internal/notify"
 	"xianyu-go/internal/xianyu/mtop"
 )
@@ -86,6 +89,7 @@ func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer
 		AdminSettingsDependencies: adminSettingsDependencies,
 		AccountTaskRunner:         adapter.NewAccountTaskRunner(nil),
 		ModelClient:               adapter.NewAIModelClient(),
+		RuntimeLogSource:          adapter.NewRuntimeLogSource(logging.CurrentRuntimeBuffer()),
 	})
 	if transportApplicationsErr != nil {
 		t.Fatalf("NewTransportApplicationServices: %v", transportApplicationsErr)
@@ -193,6 +197,7 @@ func newUninitializedTestServer(t *testing.T) (*Server, *db.Store, func()) {
 		AdminSettingsDependencies: adminSettingsDependencies,
 		AccountTaskRunner:         adapter.NewAccountTaskRunner(nil),
 		ModelClient:               adapter.NewAIModelClient(),
+		RuntimeLogSource:          adapter.NewRuntimeLogSource(logging.CurrentRuntimeBuffer()),
 	})
 	if transportApplicationsErr != nil {
 		t.Fatalf("NewTransportApplicationServices: %v", transportApplicationsErr)
@@ -237,7 +242,10 @@ func newTestServerFromComposition(authentication *auth.Service, manager *account
 	})
 	// applicationsErr 表示测试组合根装配应用服务失败的原因。
 	var applicationsErr error
+	// pendingVerifications 与生产组合根一样由外部创建并注入，测试可通过它预置“续期被要求安全验证”的账号。
+	pendingVerifications := accountapp.NewPendingVerificationRegistry()
 	applications, applicationsErr = composition.New(composition.Dependencies{
+		PendingVerifications:        pendingVerifications,
 		OrderDependencies:           orderDependencies,
 		AccountDependencies:         accountDependencies,
 		ItemDependencies:            itemDependencies,
@@ -268,6 +276,7 @@ func newTestServerFromComposition(authentication *auth.Service, manager *account
 	}
 	registerTestAccountManager(server, manager)
 	registerTestPlatform(server, testPlatform)
+	registerTestVerificationRegistry(server, pendingVerifications)
 	registerTestBatchLifecycle(server, applications.LifecycleComponents())
 	registerTestOrderServices(server, applications.TransportPorts().Orders)
 	return server, nil
@@ -358,21 +367,24 @@ func (adapter testSessionRecoveryAdapter) Recover(ctx context.Context, accountID
 func testServerDependencies(authentication *auth.Service, databaseHealth DatabaseHealthPort, services *composition.Services, sessionRecovery adapter.SessionRecoveryHandler) Dependencies {
 	// ports 是测试组合根投影的完整 transport Port 集合。
 	ports := services.TransportPorts()
+	// apiAccessTokens 是测试服务器使用的 SQLite 访问令牌管理用例。
+	apiAccessTokens, _ := apikeyapp.NewService(adapter.NewAPIAccessTokenRepository(authentication.Store.APIAccessTokens))
 	return Dependencies{Auth: authentication, Addr: ":0", DatabaseHealth: databaseHealth, Applications: NewApplicationPorts(ApplicationPortsInput{
 		Orders: testOrdersTransport{services: ports.Orders}, OrderRefreshJobs: testOrderRefreshJobsTransport{service: ports.OrderRefreshJobs}, ItemSinglePublish: ports.ItemSinglePublish,
 		ItemBatchPreview: ports.ItemBatchPreview, ItemBatchManagement: ports.ItemBatchManagement, ItemCategoryRecommendation: ports.ItemCategoryRecommendation,
 		ItemBatchPreviewPersistence: ports.ItemBatchPreviewPersistence, ItemBatchLocalPublish: ports.ItemBatchLocalPublish,
-		ItemSync: ports.ItemSync, ItemCatalog: ports.ItemCatalog, ItemCatalogMutation: ports.ItemCatalogMutation,
+		ItemSync: ports.ItemSync, ItemCatalog: ports.ItemCatalog, ItemCatalogMutation: ports.ItemCatalogMutation, ItemPlatformLifecycle: ports.ItemPlatformLifecycle, ItemAISettings: ports.ItemAISettings,
 		AccountLogin: testAccountLoginAdapter{service: ports.AccountLogin}, QRLogin: testQRLoginAdapter{service: ports.QRLogin},
 		SessionRecovery: testSessionRecoveryAdapter{handler: sessionRecovery}, PlatformCredentials: ports.PlatformCredentials,
 		Authentication: ports.Authentication, LoginAudit: ports.LoginAudit, PasswordLogin: ports.PasswordLogin, AccountDelete: ports.AccountDelete,
-		AccountProfile: ports.AccountProfile, AccountLongLogin: ports.AccountLongLogin, AccountSettings: ports.AccountSettings,
-		AccountRuntime: ports.AccountRuntime, CookieExchange: ports.CookieExchange, AccountSummaries: ports.AccountSummaries, AccountTasks: ports.AccountTasks, Chat: ports.Chat,
+		AccountProfile: ports.AccountProfile, AccountLongLogin: ports.AccountLongLogin, CredentialVerification: ports.CredentialVerification, AccountSettings: ports.AccountSettings,
+		AccountRuntime: ports.AccountRuntime, AccountSummaries: ports.AccountSummaries, AccountTasks: ports.AccountTasks, Chat: ports.Chat,
+		CookieExchange:         ports.CookieExchange,
 		UncertainNotifications: ports.UncertainNotifications, NotificationChannels: ports.NotificationChannels, Analytics: ports.Analytics,
-		AutomationIssues: ports.AutomationIssues, AutomationRules: ports.AutomationRules, Cards: ports.Cards,
+		AutomationIssues: ports.AutomationIssues, AutomationAudit: ports.AutomationAudit, AutomationRules: ports.AutomationRules, Cards: ports.Cards,
 		DeliveryTemplates:      ports.DeliveryTemplates,
-		PublishAutomationRules: ports.PublishAutomationRules, DefaultReplies: ports.DefaultReplies, Keywords: ports.Keywords,
-		Settings: ports.Settings, Admin: ports.Admin,
+		PublishAutomationRules: ports.PublishAutomationRules, DefaultReplies: ports.DefaultReplies, ItemGreetings: ports.ItemGreetings, AgentReplies: ports.AgentReplies, Library: ports.Library, Keywords: ports.Keywords,
+		Settings: ports.Settings, Admin: ports.Admin, RuntimeLogs: ports.RuntimeLogs, APIAccessTokens: apiAccessTokens,
 	})}
 }
 

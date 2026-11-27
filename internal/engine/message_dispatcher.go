@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"xianyu-go/internal/automation"
+	"xianyu-go/internal/logging"
 )
 
 // messageDispatcher 负责 WebSocket 消息的事实解析、去重、防抖、出站回显观察和并发投递。
@@ -34,6 +35,8 @@ type messageDispatcher struct {
 	observeOutgoing func(OutgoingChatMessage)
 	// reply 负责自动回复链，可能为空。
 	reply *ReplyService
+	// manualTakeover 是账号级人工介入跟踪器，判定自身回显是否为人工发送；为空时不识别人工介入。
+	manualTakeover *manualTakeoverTracker
 	// logger 记录消息分发和防抖错误。
 	logger *slog.Logger
 	// beginTask 登记账号生命周期任务，并返回该任务唯一的释放函数。
@@ -54,6 +57,8 @@ type messageDispatcherConfig struct {
 	ObserveOutgoing func(OutgoingChatMessage)
 	// Reply 是自动回复服务。
 	Reply *ReplyService
+	// ManualTakeover 是账号级人工介入跟踪器；为空时自身回显只用于发送确认和落库。
+	ManualTakeover *manualTakeoverTracker
 	// Logger 记录分发过程中的错误和诊断信息。
 	Logger *slog.Logger
 	// BeginTask 登记账号生命周期任务，并返回该任务唯一的释放函数。
@@ -108,6 +113,7 @@ func newMessageDispatcher(config messageDispatcherConfig) messageDispatcher {
 		currentHandler:  currentHandler,
 		observeOutgoing: observeOutgoing,
 		reply:           config.Reply,
+		manualTakeover:  config.ManualTakeover,
 		logger:          logger,
 		beginTask:       beginTask,
 		recordMessage:   recordMessage,
@@ -168,6 +174,8 @@ func (d *messageDispatcher) handleMessage(decrypted map[string]any) {
 
 // handleMessageContext 将系统事件和聊天消息分别交给对应业务链。
 func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted map[string]any) {
+	// 每条消息的处理链都带账号标识，系统事件分支再补充订单与触发类型，聊天分支由回复链补充 chat_id。
+	ctx = logging.With(ctx, slog.String("account", d.cookieID))
 	// observedAt 在分类和防抖之前固定消息的本地接纳顺序，后续数据库写入延迟不会改变它与删除动作的先后关系。
 	observedAt := time.Now().UTC().UnixMilli()
 	// receipt、ok 保存解析出的平台已读回执及是否命中已读事件格式。
@@ -179,7 +187,7 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 			if reader, supported := handler.(MessageReadHandler); supported {
 				// err 保存回执持久化错误；失败不应中断 WebSocket 接收循环。
 				if err := reader.HandleMessageRead(ctx, receipt); err != nil {
-					d.logger.Warn("处理聊天已读回执失败", "err", err, "message_id", receipt.MessageID)
+					d.logger.WarnContext(ctx, "处理聊天已读回执失败", "err", err, "message_id", receipt.MessageID)
 				}
 			}
 		}
@@ -187,11 +195,12 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 	}
 	// 系统卡片和平台通知优先进入自动化中心，永远不进入 AI 回复范围。
 	if task := automation.ExtractTaskFromWS(d.cookieID, d.currentCookie(), decrypted); task != nil {
+		ctx = logging.With(ctx, slog.String("order_id", task.OrderID), slog.String("trigger", task.TriggerType))
 		if // handler 用于本次流程后续判断的handler
 		handler := d.currentHandler(); handler != nil {
 			if // err 用于本次流程后续判断的err
 			err := handler.HandleSystemEvent(ctx, *task); err != nil {
-				d.logger.Error("处理系统自动化事件失败", "err", err, "trigger", task.TriggerType)
+				d.logger.ErrorContext(ctx, "处理系统自动化事件失败", "err", err)
 			}
 		}
 		return
@@ -201,13 +210,17 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 		ownEcho.ObservedAt = observedAt
 		// observeOutgoing 先于业务旁路执行，确保等待中的自动化发送不受数据库写入延迟影响。
 		d.observeOutgoing(*ownEcho)
+		// 未被本系统出站登记消费的新鲜自身回显来自官方客户端的人工发送，会话进入人工介入暂停窗口；判定只读写内存。
+		if d.manualTakeover.observeOwnEcho(*ownEcho, echoCreatedAt(decrypted)) {
+			d.logger.InfoContext(ctx, "检测到人工回复，会话进入人工介入暂停窗口", "chat_id", ownEcho.ChatID)
+		}
 		// handler 保存当前可选业务处理器；旧集成未实现出站观察能力时保持原有仅过滤语义。
 		if handler := d.currentHandler(); handler != nil {
 			// observer、supported 保存出站观察接口及其实现判断，避免扩大基础 Handler 的必选职责。
 			if observer, supported := handler.(outgoingChatHandler); supported {
 				// err 保存自身回显持久化或实时发布失败；失败不应影响 WebSocket 接收循环或误触发自动回复。
 				if err := observer.HandleOutgoingChatMessage(ctx, *ownEcho); err != nil {
-					d.logger.Warn("处理官方客户端出站消息回显失败", "err", err, "chat_id", ownEcho.ChatID)
+					d.logger.WarnContext(ctx, "处理官方客户端出站消息回显失败", "err", err, "chat_id", ownEcho.ChatID)
 				}
 			}
 		}
@@ -322,18 +335,20 @@ func (d *messageDispatcher) scheduleDebouncedReply(chat ChatMessage) {
 			return
 		}
 		defer finish()
+		// 防抖回复链路的日志统一带账号与会话，回复决策与发送失败无需再逐条补参。
+		ctx = logging.With(ctx, slog.String("account", d.cookieID), slog.String("chat_id", lastMessage.ChatID), slog.String("item_id", lastMessage.ItemID))
 		if // handler 用于本次流程后续判断的handler
 		handler := d.currentHandler(); handler != nil {
 			if // err 用于本次流程后续判断的err
 			err := handler.HandleChatMessage(ctx, lastMessage); err != nil {
-				d.logger.Error("处理聊天消息失败", "err", err, "chat_id", chat.ChatID)
+				d.logger.ErrorContext(ctx, "处理聊天消息失败", "err", err)
 				return
 			}
 		}
 		if d.reply != nil && d.canAutoReply(ctx, lastMessage) {
 			if // err 用于本次流程后续判断的err
 			err := d.reply.Handle(ctx, lastMessage); err != nil {
-				d.logger.Error("处理自动回复失败", "err", err, "chat_id", chat.ChatID)
+				d.logger.ErrorContext(ctx, "处理自动回复失败", "err", err)
 			}
 		}
 	})

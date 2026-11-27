@@ -11,27 +11,29 @@
 | Review gift | A review system card arrives | Match product/specification → send gift cards. |
 | Review reminder | A scheduled scan finds a shipped, unreviewed order | Wait until the threshold → send the reminder copy. |
 
-System notification cards enter automation decisions only. In the current production wiring, ordinary buyer messages go through keyword replies, AI replies, and default replies in that order; the code retains an extension point for an external API reply handler.
+System notification cards enter automation decisions only. ordinary buyer messages go through keyword replies, Agent replies (enabled in the Agent Reply tab), AI replies, and default replies in that order.
 
 Payment reminders, successful bargaining cards awaiting shipment, and review reminders can use different system-message formats. The system recognizes their transaction semantics. Ordinary buyer chat does not trigger transaction automation. Result notifications are sent when the account has a bound channel whose event filters include the corresponding automation category, and the automation reaches completed, failed, or manual-review status.
 
 Account-level automatic reviews and daily refresh are separate from the order rules above. Configure them under Account Management → Automatic Reviews and Daily Refresh; see [Chat and Account Automation](Chat-and-Account-Automation).
 
+The Automation page (自动化规则) has five tabs: Trade Automation (交易自动化), Keyword Replies (关键词回复), Account Default Reply (账号默认回复), Item First Reply (商品首次回复) and Rule Log (规则日志). The four triggers above are created on the Trade Automation tab with “New automation” (新建自动化). The form also has a Priority field (a smaller number wins; for the same account, product and trigger only the highest-priority rule runs, and when a product-level rule exists the account-level rule does not apply) and an Enable rule switch.
+
 ## Configure unpaid-order price changes
 
-1. Create an Unpaid Order Price Change rule, select the account and product/specification, and enter the target price.
-2. Optionally enter reminder text to send after a successful change; blank means only change the price.
+1. Click New automation, choose Unpaid Order Price Change, select the account and linked product, and enter the target price (CNY, 0.01–1000000, at most two decimals).
+2. Optionally enter the “remind buyer after price change” text; blank means only change the price.
 3. Save and enable the rule. It applies only before payment. Paid or closed orders and platform-rejected changes are recorded as failures.
 
 ## Configure paid delivery
 
 Prerequisites: the account is online, Automatic Delivery is enabled for the account, the product is synced, and an enabled card group has sufficient inventory. The separate Automatic Shipping Confirmation setting controls whether the platform order is marked shipped.
 
-1. Open Automation, choose Paid Delivery, and click Add.
-2. Set a rule name and select the target account and product. For products with specifications, create a matching configuration for each specification that needs delivery.
-3. Add a Send Cards action, choose card inventory, set quantity per item, and choose whether the action is enabled.
-4. To override the card group’s default delay, enable the override and enter seconds; otherwise the group delay is used.
-5. Save and confirm the rule is enabled.
+1. Open Automation → Trade Automation, click New automation and choose Paid Delivery.
+2. Set a rule name and select the target account and product. For products with specifications (the multi-spec status comes from the Xianyu item and cannot be changed here), fill in the spec names and spec values (multiple SKUs joined with “；”, in the same order) for each specification that needs delivery. If you leave the product empty to create an account-level rule, you must tick “I confirm this delivery content applies to all products of this account”; without it the rule is not used as a fallback when a product has no rule.
+3. Click Add delivery content, choose the delivery method (card inventory or delivery template), choose the card inventory and set quantity per item (1–100). A specification can have several contents, all sent in order after payment.
+4. To override the card’s default delay, tick “Override default card delay” and enter seconds (0–3600); otherwise the card’s default delay is used.
+5. Tick Enable rule and save.
 6. Use a test order to verify card content is sent and inventory is deducted correctly; if Automatic Shipping Confirmation is enabled for the account, also verify that the platform status changes to shipped afterward.
 
 For result notifications, bind a notification channel to the account and select the corresponding automation category in the channel’s events. Quantity per item is multiplied by the order quantity; do not enter the per-order total as the per-item quantity.
@@ -42,21 +44,58 @@ Review gifts use the same configuration pattern as paid delivery, with Review Gi
 
 To configure review reminders:
 
-1. Create a Review Reminder rule and select account and product.
-2. Set how many hours after shipment to wait, the repeat interval, and the maximum number of reminders.
-3. Enter the copy, save, and enable the rule.
-4. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
+1. Click New automation, choose Review Reminder, and select account and product.
+2. Set hours to wait after shipment (default 72), hours between reminders (default 24), and the maximum number of reminders (default 1).
+3. Set "Only process orders shipped within the last N hours". Orders shipped earlier than this window are never reminded, so re-enabling a rule after a pause does not message old orders. The default is the time needed to finish all reminders plus 24 hours, and it is never below the first wait time.
+4. Enter the reminder copy, save, and enable the rule.
+5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
 
 ## Exceptions and manual delivery
 
-The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using Process/Resolve. If delivery status is uncertain, do not retry immediately; duplicate cards may be sent.
+The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using the matching action ("已执行，继续下一步" continue, "未执行，安全重试" safe retry, "终止" cancel; delayed tasks: "重新入队" requeue, "忽略" dismiss). If delivery status is uncertain, do not retry immediately; duplicate cards may be sent.
 
 For a manual resend, locate the order in Orders, confirm buyer, product, and delivery history, then use manual delivery/resend. Record the reason and check inventory afterward.
 
-Paid delivery is normally triggered only by the platform's paid system message. If that message is lost, or the order fails during preparation (not even leaving a run record), the order stays in pending shipment forever. The scheduler scans for such orders once a minute, but waits until the local pending-shipment fact has been observed for at least two minutes before re-triggering delivery from status; this lets the real-time paid card establish its run first. Bargain free shipping is a separate account-level switch: the “I have made a small cut, awaiting completion” WebSocket card may call free shipping only when that switch is enabled; the later “successful cut, awaiting shipment” card then sends delivery content, followed by ordinary confirmation shipment if enabled. The fallback never calls free shipping. It may recover a bargain order only after the successful free-shipping stage has been recorded. Once an order has any `order_paid` run it is no longer picked up, and further handling goes through the failed runs in the exception area. Two fallback triggers for the same order are at least 10 minutes apart. Unfinished pending-shipment runs are resumed as well, but only idempotent `confirm_shipment` tail actions that never contact the buyer are allowed. Set `XIANYU_PENDING_SHIP_CATCHUP=0` to disable both fallback paths.
+Paid delivery is normally triggered only by the platform's paid system message. If that message is lost, or the order fails during preparation (not even leaving a run record), the order stays in pending shipment forever. The scheduler scans for such orders once a minute, but waits until the local pending-shipment fact has been observed for at least two minutes before re-triggering delivery from status; this lets the real-time paid card establish its run first. Bargain free shipping is a separate account-level switch: the “I have made a small cut, awaiting completion” WebSocket card may call free shipping only when that switch is enabled; the later “successful cut, awaiting shipment” card then sends delivery content, followed by ordinary confirmation shipment if enabled. The fallback never calls free shipping. It may recover a bargain order only after the successful free-shipping stage has been recorded. Once an order has any `order_paid` run it is no longer picked up, and further handling goes through the failed runs in the exception area. Two fallback triggers for the same order are at least 10 minutes apart. Each scan round triggers at most 20 orders within a shared 30-second budget (the rest wait for the next round), and a run is resumed at most 5 times. Unfinished pending-shipment runs are resumed as well, but only idempotent `confirm_shipment` tail actions that never contact the buyer are allowed. Set `XIANYU_PENDING_SHIP_CATCHUP` to `0` to disable both fallback paths.
 
 ## Keyword and default replies
 
-In Automation → Keyword Replies, select an account, add a rule, enter keywords and text or image URL, and save. Keyword rules apply to ordinary buyer messages.
+In Automation → Keyword Replies tab, select an account, click Add keyword (新增关键词), and save. Keyword rules apply to ordinary buyer messages.
 
-Default replies are the last level of the current production chain: keyword reply first, AI reply second, and default reply last. AI handles bargaining only. If AI is disabled, lacks an API key, does not apply to the message, has no usable result, or fails, the system continues to the default reply. A default reply may contain text, an image URL, and “reply only once per conversation”. A product-specific default reply takes precedence over the account default. The external API extension point, if later wired, takes precedence over keyword replies.
+- **Expressions:** one rule can hold several expressions that share the same reply; any one matching triggers it. In contains mode, an expression may also list several candidate words separated by `|`, commas, or line breaks.
+- **Match mode:** choose Contains or Regular Expression. Regular expressions use Go/RE2 syntax and ignore case; the page pre-checks them and the server validates them again on save.
+- **Products:** a rule can be linked to several synced products. Leaving it empty makes it an account-level rule.
+- **Reply type and content:** choose Text or Image, then enter the reply text or the reply image.
+- **Notify a human on match (命中后通知人工):** when ticked, a matching buyer message still gets the rule's reply, and you are also alerted through the "Human agent requested" notification category (`chat_manual_requested`); the conversation then enters the account's manual takeover pause (see [Account Management](Account-Management)). Use it for keywords such as "转人工" (transfer to a human) or "人工客服" (human agent); at most one notification per conversation every 10 minutes.
+
+Default replies are the last level of the current production chain: keyword reply first, AI reply second, and default reply last. By default AI handles bargaining only (the account AI setting “Bargaining only”); when the account’s AI mode is Full Service, it also answers ordinary consultation, shipping, and after-sales messages that no keyword rule matched. A product can also force AI on or off (see [Product Management](Product-Management)). If AI is disabled, lacks an API key, does not apply to the message, has no usable result, or fails, the system continues to the default reply. The account default reply is maintained on the Account Default Reply tab (button “Edit default reply”) and has an enable switch, text, an image, and “send the default reply only once per conversation”. A product-specific default reply takes precedence over the account default. The external API extension point, if later wired, takes precedence over keyword replies.
+
+## Agent reply
+
+The Agent Reply tab of Automation forwards buyer messages (text or image) that match no keyword to your own external HTTP agent and sends the agent's text or image replies back to the buyer. Priority: keyword reply → Agent reply → AI reply → default reply. When disabled or unconfigured, behavior is unchanged; if the agent returns `handled:false`, the first request fails, or the whole-turn time limit expires before the agent has taken over, AI and default replies take over.
+
+Protocol v1: the helper POSTs JSON to the configured address with an optional `Authorization: Bearer <token>`. Request fields are `version`, `event` (`message`, `poll`, `ping`), `turn_id`, `sequence`, `account_id`, `chat_id`, `item_id`, `buyer` and `message`; response fields are `handled` (defaults to true), `working`, `replies` (each with `text` or `image_url`) and `poll_after_ms`. While `working` is true the helper keeps sending `poll` events after `poll_after_ms`.
+
+- Request timeout 5–30 s (default 15), response body at most 256 KiB, whole turn 10–300 s (default 120), poll interval clamped to 1–10 s, at most 60 requests per turn.
+- At most 10 replies per turn, of which at most 3 images; once 10 replies have been sent the turn ends without further polling, and an uncertain send result ends the turn without retry.
+- A new message in the same chat cancels and replaces the running turn.
+- The agent cannot trigger automatic price changes; the token is stored encrypted, the page only shows “configured”, and logs and errors never contain it. A saved token is only used for the address it was saved with: after changing the protocol, host or port you must enter the token again (or clear it) before saving or testing; changing only the path or query keeps the token.
+- The Test connection button sends a `ping` event with no buyer data.
+- Order stage (optional, off by default): after ticking “请求中携带买家订单阶段” in the tab, the `message` event gains an `order_context` field such as `{"orders":[{"stage":"paid","quantity":"1","spec_name":"颜色","spec_value":"红"}]}`, listing up to 3 of the buyer's most recent orders for the current item, newest first. `stage` is one of `created` (ordered, payment not yet confirmed), `paid` (paid, awaiting shipment), `shipped`, `completed`, `refunding` or `cancelled`; `quantity`, `spec_name` and `spec_value` are omitted when empty. An empty `orders` array means the lookup ran and found no order; an absent field means the option is off, the message has no associated item, or the stage could not be determined—it does not mean the buyer has no order. The data comes only from the helper's local order records, may lag behind the platform, and never includes order numbers, amounts or shipping details; `poll` and `ping` events never carry it. With the option off the request body is unchanged.
+
+## Item first-reply (greeting)
+
+Rules page → **Item first reply** tab (button “Add first reply”). When a buyer first inquires about a selected item, the system sends one preset text (and optional image URL) automatically.
+
+- A rule has a name, enabled switch, reply text, optional image URL and one or more items of the account. Within one account **an item can belong to only one rule** (a conflict is rejected).
+- Text may use `{send_user_name}`, `{send_user_id}`, `{send_message}` and `{item_id}`.
+- It is sent once per buyer conversation and item; sent records can be cleared. If it fails, only a log line is written and the normal reply chain continues. For a conversation that already received it, the account default reply set to "只回复一次" (reply once) yields to it.
+
+## Rule log
+
+Rules page → **Rule log** tab is an append-only audit of automation behaviour, so you can see whether a delivery happened, what was sent and why something was skipped.
+
+- Filter by status (success, failed, queued, running, skipped, pending manual, cancelled), trigger type and order ID; open an order's **run timeline**.
+- Events cover skipping, queueing, run start, action success/failure, final state, free-group result and dead-lettered deferred tasks. Only summaries are stored, never card or message bodies; delivered cards are masked and loaded only on demand.
+- Events older than 90 days are cleaned daily.
+- Runs that need manual attention are listed in the "automation tasks needing manual handling" panel and trigger the separate **Manual intervention required** notification category; enable it in the channel's event filter (existing automation categories keep working).

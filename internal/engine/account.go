@@ -66,6 +66,8 @@ const (
 	EventSecurityVerification = "security_verification"
 	EventTokenRenewal         = "token_renewal"
 	EventSystemError          = "system_error"
+	// EventChatManualRequested 表示买家消息命中“通知人工”关键词，需要人工客服接手会话。
+	EventChatManualRequested = "chat_manual_requested"
 )
 
 // Handler 是业务逻辑注入点（Phase 3 实现）。
@@ -370,15 +372,23 @@ func New(cfg Config) *Account {
 			},
 			pendingRenewal: pendingRenewalCoordinator{},
 		},
-		accountDependencies: newAccountDependencies(cfg.Store, mtopClient, renewer, wsDialer, cfg.Handler, logger.With("account", cfg.CookieID), nil, newWSRecorder(cfg.Store, cfg.CookieID, logger)),
+		accountDependencies: newAccountDependencies(cfg.Store, mtopClient, renewer, wsDialer, cfg.Handler, logger.With("account", cfg.CookieID, "subsys", "engine"), nil, newWSRecorder(cfg.Store, cfg.CookieID, logger.With("account", cfg.CookieID, "subsys", "ws"))),
 	}
 	// echoTracker 保存当前账号自动化出站消息的回显等待项；其生命周期与账号 facade 一致。
 	echoTracker := newOutgoingEchoTracker()
+	// 诊断日志器在账号对外可见之前一次性设置，之后只读；用于记录迟到推送回显，便于核对“结果不确定”的发送是否实际送达。
+	echoTracker.logger = logger.With("account", cfg.CookieID, "subsys", "echo")
+	// manualTakeover 保存当前账号各会话的人工介入状态；生命周期与账号 facade 一致，只存内存。
+	manualTakeover := newManualTakeoverTracker()
 	if cfg.Store != nil {
 		// aiReplier 保存当前账号的 AI 回复生成能力。
 		aiReplier := NewAIReplier(cfg.CookieID, cfg.Store, logger)
 		if cfg.ReplyDelivery != nil {
-			a.reply = NewReplyService(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, nil, aiReplier, logger)
+			// agentReplier 保存当前账号的外部 Agent 回复连接器，与回复服务共用同一消息投递端口。
+			agentReplier := NewAgentReplier(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, logger)
+			a.reply = NewReplyService(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, agentReplier, aiReplier, logger)
+			a.reply.manualTakeover = manualTakeover
+			a.reply.manualRequests = func() Handler { return a.handler }
 		}
 	}
 	a.messageDispatcher = newMessageDispatcher(messageDispatcherConfig{
@@ -387,6 +397,7 @@ func New(cfg Config) *Account {
 		CurrentHandler:  func() Handler { return a.handler },
 		ObserveOutgoing: echoTracker.observeMessage,
 		Reply:           a.reply,
+		ManualTakeover:  manualTakeover,
 		Logger:          logger,
 		BeginTask:       a.lifecycle.beginTask,
 		RecordMessage:   a.recordMessageReceived,
@@ -394,7 +405,7 @@ func New(cfg Config) *Account {
 	// connection 保存绑定当前账号 facade 的连接编排组件；它只在构造完成后才可被 Run 调用。
 	a.connection = connectionCoordinator{account: a}
 	// outgoing 保存绑定当前账号 facade 的出站消息协调器；它只读取连接快照后执行外部 I/O。
-	a.outgoing = outgoingMessageCoordinator{account: a, echoTracker: echoTracker}
+	a.outgoing = outgoingMessageCoordinator{account: a, echoTracker: echoTracker, manualTakeover: manualTakeover}
 	// credentials 保存绑定当前账号 facade 的凭证协调器；外部凭证 I/O 均由它控制锁边界。
 	a.credentials = credentialCoordinator{account: a}
 	return a
@@ -422,6 +433,7 @@ func (a *Account) handleWSConnectFailure(ctx context.Context, err error) error {
 	a.clearConnectionToken(ctx)
 	// reason 用于本次流程后续判断的原因
 	reason := "消息凭证被拒绝，请重新登录"
+	// 仅处理服务端 /reg 鉴权拒绝；网络类失败由 handleWSOpenFailure 退避重试。
 	if ws.IsConnectLimitError(err) {
 		reason = "消息会话已被服务端移除"
 	} else if !ws.IsInvalidTokenError(err) && !ws.IsAuthenticationError(err) {
@@ -561,6 +573,16 @@ func (a *Account) notifyOffline(ctx context.Context, reason string) {
 	}
 	a.alertEvent(ctx, EventAccountOffline, AlertLevelWarn, "账号已掉线，需要重新登录",
 		fmt.Sprintf("账号 %s 的闲鱼消息连接已进入不可自动重连状态。原因：%s。请更新登录信息或重新登录后再启动账号。", a.CookieID, reason))
+}
+
+// notifyDialRetrying 为拨号失败或消息 Token 获取失败发送一次可自动重试的离线通知；reason 保存本次失败原因。
+// 与 notifyOffline 不同，账号仍会自动重试，文案不要求用户重新登录；连接恢复后沿用既有恢复通知。
+func (a *Account) notifyDialRetrying(ctx context.Context, reason string) {
+	if !a.markOfflineNotified(reason) {
+		return
+	}
+	a.alertEvent(ctx, EventAccountOffline, AlertLevelWarn, "账号消息连接中断，正在自动重试",
+		fmt.Sprintf("账号 %s 暂时无法连接闲鱼消息服务。原因：%s。系统会持续退避重试，连接恢复后自动重新上线。", a.CookieID, reason))
 }
 
 // notifyRecoveringOffline 封装notifyRecoveringOffline业务协调。

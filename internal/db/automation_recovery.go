@@ -76,6 +76,11 @@ func (a *AutomationRules) ListIssues(ctx context.Context, userID int64) ([]Autom
 		)
 		runs = append(runs, issue)
 	}
+	// iterErr 是逐行读取中途的数据库错误；必须在关闭前检查，否则会把截断的问题列表当作完整结果。
+	if iterErr := runRows.Err(); iterErr != nil {
+		_ = runRows.Close()
+		return nil, nil, iterErr
+	}
 	if // err 用于本次流程后续判断的err
 	err := runRows.Close(); err != nil {
 		return nil, nil, err
@@ -320,6 +325,11 @@ func (a *AutomationRules) ClaimDueDeferredTasks(ctx context.Context, limit int) 
 			return nil, err
 		}
 		candidates = append(candidates, task)
+	}
+	// iterErr 是逐行读取中途的数据库错误；截断的候选集不能被当作本轮完整的到期任务。
+	if iterErr := rows.Err(); iterErr != nil {
+		_ = rows.Close()
+		return nil, iterErr
 	}
 	if // err 用于本次流程后续判断的err
 	err := rows.Close(); err != nil {
@@ -587,7 +597,8 @@ SELECT COUNT(*) FROM automation_runs
 	res, updateErr := transaction.ExecContext(ctx, `UPDATE automation_runs
 	   SET status='running',action_started=0,attempt_count=attempt_count+1,
 	       lease_expires_at=?,next_retry_at=0,error_message='',updated_at=CURRENT_TIMESTAMP
-	 WHERE id=? AND attempt_count=? AND status IN ('needs_review','failed') AND action_started=0`, leaseExpiresAt, runID, attempt)
+	 WHERE id=? AND attempt_count=? AND action_started=0
+	   AND (status IN ('needs_review','failed') OR (`+resumableObsoleteProgressRunSQL+` AND delivery_proof<>''))`, leaseExpiresAt, runID, attempt)
 	if updateErr != nil {
 		return false, updateErr
 	}

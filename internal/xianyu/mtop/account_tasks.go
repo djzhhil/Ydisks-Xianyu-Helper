@@ -101,28 +101,54 @@ func (c *ClientImpl) RateBuyer(ctx context.Context, cookiesStr, tradeID, feedbac
 	return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
 }
 
-// IsRateOrderExpiredErr 判断评价接口是否明确拒绝超过平台评价期限的订单；该错误属于永久业务失败，不应再次请求评价接口。
-func IsRateOrderExpiredErr(err error) bool {
+// rateBizRejected 判断评价接口错误是否同时包含平台业务错误码 FAIL_BIZ_BAD_REQUEST 与任一给定原因文案。
+// 优先读取结构化 MTopResponseError.Ret，避免依赖展示文本；同时兼容测试替身或历史调用方只返回错误文本的场景，
+// 且无论哪种来源都必须同时出现错误码和原因，只有原因文案不算命中。
+func rateBizRejected(err error, reasons ...string) bool {
 	if err == nil {
 		return false
 	}
-	// responseErr 保存统一 MTOP 错误中的原始 ret，优先使用结构化平台错误避免依赖展示文本。
+	// matches 判断单条错误文本是否同时含业务错误码和任一原因文案。
+	matches := func(text string) bool {
+		// normalized 是小写副本，用于兼容错误码大小写差异。
+		normalized := strings.ToLower(text)
+		if !strings.Contains(normalized, "fail_biz_bad_request") {
+			return false
+		}
+		// reason 是候选的平台面向用户的业务原因。
+		for _, reason := range reasons {
+			if strings.Contains(normalized, reason) {
+				return true
+			}
+		}
+		return false
+	}
+	// responseErr 保存统一 MTOP 错误中的原始 ret。
 	var responseErr *MTopResponseError
 	if errors.As(err, &responseErr) {
 		// ret 表示平台返回的一条错误标记，包含错误码和面向用户的业务原因。
 		for _, ret := range responseErr.Ret {
-			// normalizedRet 保存平台错误码和原因的小写副本，用于兼容“超出/超过”两种文案。
-			normalizedRet := strings.ToLower(ret)
-			if strings.Contains(normalizedRet, "fail_biz_bad_request") &&
-				(strings.Contains(normalizedRet, "超出30天的订单不允许评价") || strings.Contains(normalizedRet, "超过30天的订单不允许评价")) {
+			if matches(ret) {
 				return true
 			}
 		}
 	}
-	// message 兼容测试替身或历史调用方只返回错误文本的场景；必须同时包含平台错误码和期限原因。
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "fail_biz_bad_request") &&
-		(strings.Contains(message, "超出30天的订单不允许评价") || strings.Contains(message, "超过30天的订单不允许评价"))
+	return matches(err.Error())
+}
+
+// IsRateOrderExpiredErr 判断评价接口是否明确拒绝超过平台评价期限的订单；该错误属于永久业务失败，不应再次请求评价接口。
+func IsRateOrderExpiredErr(err error) bool {
+	return rateBizRejected(err, "超出30天的订单不允许评价", "超过30天的订单不允许评价")
+}
+
+// IsRateAlreadyRatedErr 判断评价接口是否明确返回订单已经评价过；订单的评价目标已经达成，调用方应按成功收口而不是重试。
+func IsRateAlreadyRatedErr(err error) bool {
+	return rateBizRejected(err, "您已经评价过了", "已经评价过")
+}
+
+// IsRateOrderNotRateableErr 判断评价接口是否明确返回当前订单不能评价（平台状态不允许）；属于永久业务失败，不应再次请求。
+func IsRateOrderNotRateableErr(err error) bool {
+	return rateBizRejected(err, "当前订单不能评价")
 }
 
 // PolishItem 封装Polish商品业务协调。
@@ -136,7 +162,8 @@ func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) 
 	if duplicatePolishError(err) {
 		return &AccountTaskResult{Success: true, Message: "商品今天已经擦亮", UpdatedCookies: updated}, nil
 	}
-	if IsSessionExpiredErr(err) || IsRiskVerificationErr(err) {
+	// 会话失效、风控验证或签名 Token 重试耗尽都与具体接口无关，备用接口必然同样失败，再请求只会加重平台压力。
+	if IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
 		return nil, err
 	}
 	// primaryErr 用于本次流程后续判断的primaryErr
@@ -155,6 +182,28 @@ func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) 
 		return &AccountTaskResult{Success: true, Message: "商品今天已经擦亮", UpdatedCookies: backupUpdated}, nil
 	}
 	return nil, fmt.Errorf("擦亮主接口失败: %v；备用接口失败: %w", primaryErr, backupErr)
+}
+
+// DownShelfItem 将当前账号名下的指定商品从闲鱼在售状态下架，不执行删除操作。
+func (c *ClientImpl) DownShelfItem(ctx context.Context, cookiesStr, itemID string) (*AccountTaskResult, error) {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return nil, fmt.Errorf("商品 ID 不能为空")
+	}
+	// referer 是下架请求对应的商品详情页来源，用于匹配 PC 卖家态页面请求。
+	referer := "https://www.goofish.com/item?id=" + url.QueryEscape(itemID)
+	// decoded、updated、err 保存平台下架响应、会话 Cookie 更新和调用错误。
+	decoded, updated, err := c.accountTaskRequest(ctx, cookiesStr, firstNonEmptyURL(c.DownShelfItemURL, DownShelfItemAPI),
+		"mtop.taobao.idle.item.downshelf", "2.0", map[string]any{"itemId": itemID}, referer)
+	if err != nil {
+		return nil, err
+	}
+	// success 必须由平台响应 data.success 明确确认为 true；仅有 MTOP ret 成功不等于商品已下架。
+	success, ok := decoded.Data["success"].(bool)
+	if !ok || !success {
+		return nil, fmt.Errorf("闲鱼商品下架响应未明确确认成功")
+	}
+	return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
 }
 
 // duplicatePolishError 封装duplicatePolish错误业务协调。
@@ -285,6 +334,11 @@ func (c *ClientImpl) accountTaskRequestOnce(ctx context.Context, cookiesStr, end
 		query.Set("spm_cnt", "a21ybx.item.0.0")
 		query.Set("spm_pre", "a21ybx.personal.feeds.1.42f86ac21eZ9zd")
 		query.Set("log_id", "42f86ac21eZ9zd")
+	}
+	if api == "mtop.taobao.idle.item.downshelf" {
+		query.Set("spm_cnt", "a21ybx.item.0.0")
+		query.Set("spm_pre", "a21ybx.item.0.0")
+		query.Set("log_id", "xianyu_item_downshelf")
 	}
 	// req、err 用于本次流程后续判断的req、err
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"?"+query.Encode(),

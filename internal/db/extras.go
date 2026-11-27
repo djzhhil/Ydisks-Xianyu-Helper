@@ -9,146 +9,6 @@ import (
 	"strings"
 )
 
-// ---- 关键字 CRUD ----
-
-// KeywordRow keywords 表完整行（含自增 id，用于按索引删除）。
-type KeywordRow struct {
-	ID       int64 `json:"id"`
-	CookieID string
-	Keyword  string
-	Reply    string
-	ItemID   string
-	Type     string
-	ImageURL string
-}
-
-// UpdateByID 更新ByID。
-func (k *Keywords) UpdateByID(ctx context.Context, row KeywordRow) error {
-	// kwType 用于本次流程后续判断的kw类型
-	kwType := row.Type
-	if kwType == "" {
-		kwType = "text"
-	}
-	// res、err 用于本次流程后续判断的res、err
-	res, err := k.DB.ExecContext(ctx, `UPDATE keywords
-		SET keyword=?,reply=?,item_id=?,type=?,image_url=?
-		WHERE id=? AND cookie_id=?`,
-		row.Keyword, row.Reply, nullable(row.ItemID), kwType, nullable(row.ImageURL), row.ID, row.CookieID)
-	if err != nil {
-		return err
-	}
-	if // affected、err 用于本次流程后续判断的affected、err
-	affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// DeleteByID 删除ByID。
-func (k *Keywords) DeleteByID(ctx context.Context, cookieID string, id int64) error {
-	// res、err 用于本次流程后续判断的res、err
-	res, err := k.DB.ExecContext(ctx, `DELETE FROM keywords WHERE id=? AND cookie_id=?`, id, cookieID)
-	if err != nil {
-		return err
-	}
-	if // affected、err 用于本次流程后续判断的affected、err
-	affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// AllRows 取某账号所有关键字（含 id）。
-func (k *Keywords) AllRows(ctx context.Context, cookieID string) ([]KeywordRow, error) {
-	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := k.DB.QueryContext(ctx,
-		`SELECT id, keyword, reply, COALESCE(item_id,''), COALESCE(type,'text'), COALESCE(image_url,'')
-		 FROM keywords WHERE cookie_id=? ORDER BY id`, cookieID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// out 用于本次流程后续判断的out
-	var out []KeywordRow
-	for rows.Next() {
-		// r 用于本次流程后续判断的r
-		var r KeywordRow
-		if // err 用于本次流程后续判断的err
-		err := rows.Scan(&r.ID, &r.Keyword, &r.Reply, &r.ItemID, &r.Type, &r.ImageURL); err != nil {
-			return nil, err
-		}
-		r.CookieID = cookieID
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// Add 添加关键字。
-func (k *Keywords) Add(ctx context.Context, cookieID, keyword, reply, itemID, kwType, imageURL string) (int64, error) {
-	if kwType == "" {
-		kwType = "text"
-	}
-	return insertReturningID(ctx, k.DB, k.Dialect,
-		`INSERT INTO keywords (cookie_id, keyword, reply, item_id, type, image_url) VALUES (?,?,?,?,?,?)`,
-		cookieID, keyword, reply, nullable(itemID), kwType, nullable(imageURL))
-}
-
-// ReplaceForCookie 覆盖某账号的全部关键词。
-func (k *Keywords) ReplaceForCookie(ctx context.Context, cookieID string, rows []KeywordRow) error {
-	// tx、err 用于本次流程后续判断的tx、err
-	tx, err := k.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if // err 用于本次流程后续判断的err
-	_, err := tx.ExecContext(ctx, `DELETE FROM keywords WHERE cookie_id=?`, cookieID); err != nil {
-		return err
-	}
-	// row 表示当前遍历过程中的row
-	for _, row := range rows {
-		// kwType 用于本次流程后续判断的kw类型
-		kwType := row.Type
-		if kwType == "" {
-			kwType = "text"
-		}
-		if // err 用于本次流程后续判断的err
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO keywords (cookie_id, keyword, reply, item_id, type, image_url) VALUES (?,?,?,?,?,?)`,
-			cookieID, row.Keyword, row.Reply, nullable(row.ItemID), kwType, nullable(row.ImageURL)); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// DeleteByIndex 按索引（0-based，按 id 顺序）删除某账号的一个关键字。
-func (k *Keywords) DeleteByIndex(ctx context.Context, cookieID string, index int) error {
-	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := k.DB.QueryContext(ctx,
-		`SELECT id FROM keywords WHERE cookie_id=? ORDER BY id`, cookieID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	// ids 用于本次流程后续判断的ids
-	var ids []int64
-	for rows.Next() {
-		// id 用于本次流程后续判断的标识
-		var id int64
-		if // err 用于本次流程后续判断的err
-		err := rows.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if index < 0 || index >= len(ids) {
-		return ErrNotFound
-	}
-	_, err = k.DB.ExecContext(ctx, `DELETE FROM keywords WHERE id=? AND cookie_id=?`, ids[index], cookieID)
-	return err
-}
-
 // ---- 指定商品回复 (item_replay) CRUD ----
 
 // ItemReplies 已在 reply.go 定义 Get。补 Set/Delete。
@@ -497,6 +357,61 @@ func (n *Notifications) SetBindings(ctx context.Context, cookieID string, channe
 	return tx.Commit()
 }
 
+// SetChannelAccounts 以事务整体替换某通知渠道绑定的账号集合（覆盖式）。
+// 渠道和每个账号都必须属于 userID，否则返回 ErrNotFound/ErrForbidden 且不写入任何绑定；
+// 只影响该渠道的绑定，账号绑定的其他渠道保持不变。
+func (n *Notifications) SetChannelAccounts(ctx context.Context, userID, channelID int64, cookieIDs []string) error {
+	// tx、err 保存事务及开启错误；失败路径统一回滚。
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// owned 表示渠道是否属于当前用户。
+	var owned bool
+	if // scanErr 保存查询扫描错误
+	scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_channels WHERE id=? AND user_id=?)`, channelID, userID).Scan(&owned); scanErr != nil {
+		return scanErr
+	}
+	if !owned {
+		return ErrForbidden
+	}
+	// seen 用于去重账号标识，避免唯一约束冲突。
+	seen := make(map[string]struct{}, len(cookieIDs))
+	// unique 保存去重后的账号标识，保持调用方顺序。
+	unique := make([]string, 0, len(cookieIDs))
+	// cookieID 表示当前待校验归属的账号标识。
+	for _, cookieID := range cookieIDs {
+		if // duplicated 表示账号标识是否重复出现
+		_, duplicated := seen[cookieID]; duplicated || cookieID == "" {
+			continue
+		}
+		seen[cookieID] = struct{}{}
+		// accountOwned 表示该账号是否属于当前用户。
+		var accountOwned bool
+		if // scanErr 保存查询扫描错误
+		scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cookies WHERE id=? AND user_id=?)`, cookieID, userID).Scan(&accountOwned); scanErr != nil {
+			return scanErr
+		}
+		if !accountOwned {
+			return ErrForbidden
+		}
+		unique = append(unique, cookieID)
+	}
+	if // execErr 保存写入语句错误
+	_, execErr := tx.ExecContext(ctx, `DELETE FROM message_notifications WHERE channel_id=?`, channelID); execErr != nil {
+		return execErr
+	}
+	// cookieID 表示当前待写入绑定的账号标识。
+	for _, cookieID := range unique {
+		if // execErr 保存写入语句错误
+		_, execErr := tx.ExecContext(ctx, `INSERT INTO message_notifications (cookie_id, channel_id, enabled) VALUES (?,?,1)`, cookieID, channelID); execErr != nil {
+			return execErr
+		}
+	}
+	return tx.Commit()
+}
+
 // ---- 系统设置 ----
 
 // SystemSettings 系统设置操作。
@@ -755,6 +670,7 @@ type ItemInfoRow struct {
 	ItemDetail            string
 	IsMultiSpec           bool
 	MultiQuantityDelivery bool
+	AIOverride            string
 }
 
 // ItemSyncResult 是一次远端商品全集同步的结果。

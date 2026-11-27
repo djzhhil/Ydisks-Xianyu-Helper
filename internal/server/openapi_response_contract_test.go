@@ -32,8 +32,13 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "accounts-and-system", run: TestOpenAPIAccountAndSystemResponses},
 		{name: "query-chat-orders", run: TestOpenAPIQueryChatAndOrderResponses},
 		{name: "items-and-cards", run: TestOpenAPIItemAndCardResponses},
+		{name: "card-api-editor", run: TestCardAPIEditorContract},
 		{name: "notifications", run: TestOpenAPINotificationResponses},
+		{name: "feishu-app-binding", run: TestOpenAPIFeishuAppBindingResponses},
 		{name: "versioned-session", run: TestVersionedSessionRoutesPreserveLegacyContracts},
+		{name: "api-access-tokens", run: TestAPIAccessTokenManagementAndBearerUse},
+		{name: "chat-manual-takeover", run: TestChatManualTakeoverBearerScopeUsesNarrowSettingsOnly},
+		{name: "item-platform-unpublish", run: TestItemPlatformUnpublishHandlerContract},
 		{name: "versioned-account", run: TestVersionedAccountRoutesPreserveLegacyContracts},
 		{name: "versioned-account-credentials", run: TestVersionedAccountCredentialRoutesPreserveLegacyContracts},
 		{name: "versioned-account-settings", run: TestVersionedAccountSettingsRoutesPreserveLegacyContracts},
@@ -56,6 +61,18 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "analytics-admin-public-success", run: TestAnalyticsAdminAndPublicSuccessResponseContracts},
 		{name: "local-resource-mutations", run: TestOpenAPILocalResourceMutationResponses},
 		{name: "remaining-versioned-success", run: TestOpenAPIRemainingVersionedSuccessResponses},
+		{name: "runtime-logs", run: TestOpenAPIRuntimeLogResponses},
+		{name: "card-sale-records", run: TestCardSaleRecordsEndpoint},
+		{name: "card-export", run: TestCardExportEndpoint},
+		{name: "order-delivered-cards", run: TestOrderDeliveredCardsEndpoint},
+		{name: "card-sold-count", run: TestCardListIncludesSoldCount},
+		{name: "item-greetings", run: TestItemGreetingHandlersContract},
+		{name: "agent-replies", run: TestAgentReplyHandlersContract},
+		{name: "library", run: TestLibraryHandlersContract},
+		{name: "library-template-imports", run: TestLibraryTemplateImportHandlersContract},
+		{name: "automation-audit-events", run: TestAutomationAuditEventsEndpoint},
+		{name: "credential-verification", run: TestCredentialVerificationHandlersContract},
+		{name: "order-adjust-price", run: TestAdjustOrderPriceEndToEnd},
 	}
 	// scenario 是当前执行的领域真实响应场景。
 	for _, scenario := range scenarios {
@@ -647,6 +664,31 @@ func TestOpenAPINotificationResponses(t *testing.T) {
 	updateChannelRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(updateChannelRecorder, updateChannelRequest)
 	assertOpenAPISuccessResponse(t, updateChannelRequest, updateChannelRecorder)
+	// bindAccountsRequest 是渠道侧整体替换绑定账号集合的成功请求（空集合表示全部解绑）。
+	bindAccountsRequest := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/channels/"+channelID+"/accounts", strings.NewReader(`{"account_ids":[]}`))
+	bindAccountsRequest.AddCookie(sessionCookie)
+	// bindAccountsRecorder 捕获渠道侧绑定成功响应。
+	bindAccountsRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(bindAccountsRecorder, bindAccountsRequest)
+	assertOpenAPISuccessResponse(t, bindAccountsRequest, bindAccountsRecorder)
+	// missingFieldRequest 缺少必填 account_ids，应返回 400。
+	missingFieldRequest := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/channels/"+channelID+"/accounts", strings.NewReader(`{}`))
+	missingFieldRequest.AddCookie(sessionCookie)
+	// missingFieldRecorder 捕获缺字段响应。
+	missingFieldRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(missingFieldRecorder, missingFieldRequest)
+	if missingFieldRecorder.Code != http.StatusBadRequest {
+		t.Fatalf("缺少 account_ids 应返回 400: %d %s", missingFieldRecorder.Code, missingFieldRecorder.Body.String())
+	}
+	// foreignAccountRequest 绑定不存在的账号，应返回 403 且不写入。
+	foreignAccountRequest := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/channels/"+channelID+"/accounts", strings.NewReader(`{"account_ids":["not-mine"]}`))
+	foreignAccountRequest.AddCookie(sessionCookie)
+	// foreignAccountRecorder 捕获越权响应。
+	foreignAccountRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(foreignAccountRecorder, foreignAccountRequest)
+	if foreignAccountRecorder.Code != http.StatusForbidden {
+		t.Fatalf("越权账号应返回 403: %d %s", foreignAccountRecorder.Code, foreignAccountRecorder.Body.String())
+	}
 	// deleteChannelRequest 是删除已归属通知渠道的成功请求。
 	deleteChannelRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/notifications/channels/"+channelID, nil)
 	deleteChannelRequest.AddCookie(sessionCookie)

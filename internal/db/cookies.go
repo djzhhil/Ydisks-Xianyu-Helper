@@ -33,12 +33,20 @@ type AccountSettingsUpdate struct {
 	AutoConfirm *bool
 	AutoConsign *bool
 	// AutoBargain 是砍价“待刀成”阶段是否自动免拼的独立开关，不从自动发货开关派生。
-	AutoBargain   *bool
-	PauseDuration *int
-	Username      *string
-	Password      *string
-	ShowBrowser   *bool
-	ChannelIDs    *[]int64
+	AutoBargain *bool
+	// ConsignProofMode 是确认发货携带凭证的模式（delivery/fixed/none）；nil 保持原值。
+	ConsignProofMode *string
+	// ConsignProofText 是固定文字模式提交给平台的文本；nil 保持原值。
+	ConsignProofText *string
+	// ManualTakeoverMinutes 是人工回复后会话暂停自动回复的分钟数（0 关闭）；nil 保持原值。
+	ManualTakeoverMinutes *int
+	// ManualTakeoverScope 是人工介入暂停范围（ai/all）；nil 保持原值。
+	ManualTakeoverScope *string
+	PauseDuration       *int
+	Username            *string
+	Password            *string
+	ShowBrowser         *bool
+	ChannelIDs          *[]int64
 }
 
 // UpdateSettings 在一个事务中更新账号字段及通知绑定，避免前端并行请求只成功一部分。
@@ -53,8 +61,10 @@ func (c *Cookies) UpdateSettings(ctx context.Context, cookieID string, input Acc
 	var ownerID int64
 	// metadataJSON 用于本次流程后续判断的metadataJSON
 	var metadataJSON string
+	// currentProofMode、currentProofText 是加锁读取的当前确认发货凭证配置，用于校验本次保存后的最终状态。
+	var currentProofMode, currentProofText string
 	if // err 用于本次流程后续判断的err
-	err := tx.QueryRowContext(ctx, c.cookieSelectForUpdate(`user_id,COALESCE(metadata_json,'')`), cookieID).Scan(&ownerID, &metadataJSON); err != nil {
+	err := tx.QueryRowContext(ctx, c.cookieSelectForUpdate(`user_id,COALESCE(metadata_json,''),COALESCE(consign_proof_mode,''),COALESCE(consign_proof_text,'')`), cookieID).Scan(&ownerID, &metadataJSON, &currentProofMode, &currentProofText); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrNotFound
 		}
@@ -105,6 +115,13 @@ func (c *Cookies) UpdateSettings(ctx context.Context, cookieID string, input Acc
 		assignments = append(assignments, "auto_bargain=?")
 		args = append(args, boolToInt(*input.AutoBargain))
 	}
+	// proofErr 保存确认发货凭证最终状态校验错误；固定文字模式下文字为空时整笔保存回滚。
+	var proofErr error
+	assignments, args, proofErr = appendConsignProofAssignments(assignments, args, input, currentProofMode, currentProofText)
+	if proofErr != nil {
+		return 0, proofErr
+	}
+	assignments, args = appendManualTakeoverAssignments(assignments, args, input)
 	// pausedUntil 用于本次流程后续判断的pausedUntil
 	pausedUntil := int64(0)
 	if input.PauseDuration != nil {
@@ -426,6 +443,9 @@ func deleteCookieTx(ctx context.Context, tx *sql.Tx, cookieID string) error {
 	// table 表示当前遍历过程中的table
 	for _, table := range []string{
 		"item_replay",
+		"item_greeting_records",
+		"item_greeting_rule_items",
+		"item_greeting_rules",
 		"scheduled_cookies_refresh_log",
 		"scheduled_login_renew_log",
 		"scheduled_api_cookie_renew_log",
@@ -595,7 +615,8 @@ func (c *Cookies) IsPaused(ctx context.Context, cookieID string) (bool, int64, e
 	return pausedUntil > time.Now().UTC().Unix(), pausedUntil, nil
 }
 
-// GetAutoConfirm 读取账号是否自动将订单确认成已发货状态。
+// GetAutoConfirm 读取账号的自动发货总开关（auto_confirm）：开启后付款订单才会自动发卡密或发货模板。
+// 历史字段名含 confirm，但发货后是否调用平台确认发货由 GetAutoConsign 读取的 auto_consign 决定。
 func (c *Cookies) GetAutoConfirm(ctx context.Context, cookieID string) (bool, error) {
 	// enabled 用于本次流程后续判断的启用状态
 	var enabled int
@@ -707,4 +728,29 @@ func (c *Cookies) StatusWithReason(ctx context.Context, cookieID string) (bool, 
 		return false, "", err
 	}
 	return enabled != 0, reason, nil
+}
+
+// GetDisplayName 返回通知等非敏感展示场景使用的账号名称：用户备注优先，其次平台昵称，最后回退账号 ID。
+// 查询只读取 remark 与 nickname 两个非敏感列，不读取、不解密 Cookie、Token、密码或加密 metadata。
+// 账号不存在时返回 ErrNotFound；空值或纯空白字段视为未设置。
+func (c *Cookies) GetDisplayName(ctx context.Context, cookieID string) (string, error) {
+	// remark、nickname 分别保存用户备注和平台昵称缓存，均只用于展示，不含任何平台凭证。
+	var remark, nickname string
+	// queryErr 表示账号不存在或非敏感名称查询失败的原因。
+	if queryErr := c.DB.QueryRowContext(ctx, `SELECT COALESCE(remark,''), COALESCE(nickname,'') FROM cookies WHERE id=?`, cookieID).
+		Scan(&remark, &nickname); queryErr != nil {
+		if errors.Is(queryErr, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", queryErr
+	}
+	// displayName 按备注、昵称、账号 ID 的顺序回退，确保调用方总能得到可展示名称。
+	displayName := strings.TrimSpace(remark)
+	if displayName == "" {
+		displayName = strings.TrimSpace(nickname)
+	}
+	if displayName == "" {
+		displayName = cookieID
+	}
+	return displayName, nil
 }

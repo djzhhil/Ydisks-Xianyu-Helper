@@ -13,11 +13,13 @@ func (s *Server) mountVersionedOrders(r chi.Router) {
 		r.Use(auth.RequireAuth)
 		r.Get("/api/v1/orders", s.listOrders)
 		r.Get("/api/v1/orders/{order_id}", s.getOrder)
+		r.Get("/api/v1/orders/{order_id}/delivered-cards", s.getOrderDeliveredCards)
 		r.Put("/api/v1/orders/{order_id}", s.updateOrder)
 		r.Delete("/api/v1/orders/{order_id}", s.deleteOrder)
 		s.mountOrderRefreshJobRoutes(r, "/api/v1")
 		r.Post("/api/v1/orders/manual-ship", s.manualShipOrders)
 		r.Post("/api/v1/orders/import", s.importOrders)
 		r.Post("/api/v1/orders/{order_id}/refresh", s.refreshSingleOrder)
+		r.Post("/api/v1/orders/{order_id}/adjust-price", s.adjustOrderPrice)
 	})
 }

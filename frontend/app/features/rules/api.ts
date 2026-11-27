@@ -1,5 +1,9 @@
 import {
 AccountDetail,
+AgentReplyPayload,
+AgentReplySettings,
+AgentReplyTestResult,
+AgentReplyTestStatus,
 AutomationAction,
 AutomationIssuesEnvelope,
 AutomationRulePageResponse,
@@ -9,18 +13,22 @@ Card,
 DefaultReply,
 DefaultReplyResponse,
 Item,
+ItemGreetingRule,
 DeliveryTemplate,
 DeliveryTemplateBinding,
 KeywordTypedResponse,
 MutationIDResponse,OperationResponse,
 PaginatedResponse,
 ReplyRule,
+ReplyMatchType,
 ShippingRule
 } from './models';
 import { type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
+import type { AutomationAuditEventListTransport,AutomationAuditEventTransport } from '../../../shared/api-contract/automation';
 import { collectionFrom,objectFrom } from '../../../shared/http/contract';
 export type * from './models';
+import type { AuditDeliveredCard,AutomationAuditEvent,AutomationAuditPage,AutomationAuditQuery } from './auditModels';
 
 /** 发货模板创建和更新请求体。 */
 interface DeliveryTemplateWritePayload {
@@ -422,16 +430,50 @@ export const resolveAutomationRun = async (id: number, resolution: 'continue' | 
 export const resolveDeferredAutomationTask = async (id: number, resolution: 'retry' | 'dismiss'): Promise<OperationResponse> =>
   runContractRequest(/* signal 控制待处理自动化任务请求的取消和超时。 */ signal => contractClient.POST('/api/v1/automation-pending-tasks/{task_id}/resolve', { params: { path: { task_id: String(id) } }, body: { resolution } as never, signal }));
 
-// Rules - 关键词回复规则 (使用关键词API)
 type KeywordRowPayload = {
-    /** id 表示标识。 */ id: string;
-    /** keyword 表示关键词。 */ keyword: string;
-    /** reply 表示回复内容。 */ reply: string;
-    /** item_id 表示单条规则关联商品的首项，用于兼容旧调用方。 */ item_id: string;
-    /** item_ids 表示单条规则关联的商品标识集合；空集合表示账号级回复。 */ item_ids: string[];
-    /** type 表示规则类型。 */ type: 'text' | 'image';
-    /** image_url 表示图片地址。 */ image_url: string;
+    /** 规则稳定标识。 */
+    id: string;
+    /** 兼容旧接口的首个表达式。 */
+    keyword: string;
+    /** 按 OR 语义匹配的表达式集合。 */
+    expressions: string[];
+    /** 归一后的匹配模式。 */
+    match_type: ReplyMatchType;
+    /** 回复内容。 */
+    reply: string;
+    /** 单条规则关联商品的首项，用于兼容旧调用方。 */
+    item_id: string;
+    /** 单条规则关联的商品标识集合；空集合表示账号级回复。 */
+    item_ids: string[];
+    /** 规则回复类型。 */
+    type: 'text' | 'image';
+    /** 图片回复地址。 */
+    image_url: string;
+    /** 图片库图片主键；0 表示未使用。 */
+    library_image_id: number;
+    /** 命中时是否通知人工客服；旧后端缺失时为 false。 */
+    notify_manual: boolean;
 };
+
+// normalizeKeywordExpressions 归一化服务端关键词表达式，并为历史单关键词响应提供回退值。
+const normalizeKeywordExpressions = (item: any): string[] => {
+    // rawExpressions 保存新接口集合或由旧 keyword 构成的兼容集合。
+    const rawExpressions = Array.isArray(item?.expressions) ? item.expressions : [item?.keyword];
+    // expressions 保存去除空白、去重后的可编辑表达式。
+    const expressions: string[] = [];
+    for (const /* rawExpression 是当前待归一化的服务端表达式。 */ rawExpression of rawExpressions) {
+        // expression 保存去除首尾空白后的表达式文本。
+        const expression = typeof rawExpression === 'string' ? rawExpression.trim() : '';
+        if (expression && !expressions.includes(expression)) expressions.push(expression);
+    }
+    if (expressions.length > 0) return expressions;
+    // legacyKeyword 保存历史响应中仍可编辑的单关键词。
+    const legacyKeyword = typeof item?.keyword === 'string' ? item.keyword.trim() : '';
+    return legacyKeyword ? [legacyKeyword] : [''];
+};
+
+// normalizeReplyMatchType 将历史 fuzzy/exact/空值统一映射为当前 UI 的 contains。
+const normalizeReplyMatchType = (value: unknown): ReplyMatchType => value === 'regexp' ? 'regexp' : 'contains';
 
 // normalizeItemIDList 归一化单条规则关联的商品标识集合。
 // 服务端以集合字段表达一条规则的多商品关联，缺少集合字段的历史响应回退单值。
@@ -452,45 +494,73 @@ const normalizeItemIDList = (item: any): string[] => {
     return result;
 };
 
-// normalizeKeywordRow 归一化关键词规则。
+// normalizeKeywordRow 归一化关键词规则，保留多表达式、匹配模式和商品兼容字段。
 const normalizeKeywordRow = (item: any): KeywordRowPayload => {
+    // expressions 是服务端表达式集合，历史响应缺失时由 keyword 回退。
+    const expressions = normalizeKeywordExpressions(item);
     // itemIDs 是归一化后的关联商品标识集合。
     const itemIDs = normalizeItemIDList(item);
     return {
         id: String(item?.id || ''),
-        keyword: item?.keyword || '',
-        reply: item?.reply || '',
+        keyword: expressions[0] || '',
+        expressions,
+        match_type: normalizeReplyMatchType(item?.match_type),
+        reply: typeof item?.reply === 'string' ? item.reply : '',
         item_id: itemIDs[0] || '',
         item_ids: itemIDs,
         type: item?.type === 'image' ? 'image' : 'text',
-        image_url: item?.image_url || '',
+        image_url: typeof item?.image_url === 'string' ? item.image_url : '',
+        library_image_id: typeof item?.library_image_id === 'number' ? item.library_image_id : 0,
+        notify_manual: item?.notify_manual === true,
     };
 };
 
 // getKeywordRowsWithType 读取带类型的关键词规则。
 const getKeywordRowsWithType = async (cookieId: string): Promise<KeywordRowPayload[]> => {
-    // existing 已有规则，用于当前 API 处理流程。
+    // existing 保存服务端返回的关键词规则响应。
     const existing = await runContractRequest(/* signal 控制关键词规则读取的取消和超时。 */ signal => contractClient.GET('/api/v1/reply-rules/{cid}/typed', { params: { path: { cid: cookieId } }, signal })) as unknown;
-    return collectionFrom<KeywordTypedResponse>(existing, ['data', 'items', 'rules']).map(normalizeKeywordRow);
+    return collectionFrom<KeywordTypedResponse>(existing, ['data', 'items', 'rules']).map(/* item 是服务端返回的单条关键词规则。 */ item => normalizeKeywordRow(item));
 };
 
-// getReplyRules 读取回复规则。
+// getReplyRules 读取回复规则并输出当前 UI 所需的兼容模型。
 export const getReplyRules = async (cookieId?: string): Promise<ReplyRule[]> => {
     if (!cookieId) return [];
-    // keywords keywords，用于当前 API 处理流程。
+    // keywords 保存当前账号的多表达式关键词规则。
     const keywords = await getKeywordRowsWithType(cookieId);
-	return keywords.map(/* 当前回调用于处理集合元素或接口响应。 */ (item: any) => ({
-		id: item.id,
-        keyword: item.keyword || '',
+    return keywords.map(/* item 是已归一化的关键词规则行。 */ item => ({
+        id: item.id,
+        keyword: item.keyword || item.expressions[0] || '',
+        expressions: item.expressions.length ? item.expressions : [item.keyword || ''],
+        match_type: item.match_type,
         reply_content: item.reply || '',
-        match_type: 'fuzzy' as const,
         enabled: true,
         item_id: item.item_id || '',
         item_ids: Array.isArray(item.item_ids) ? item.item_ids : [],
         type: item.type === 'image' ? 'image' : 'text',
-        image_url: item.image_url || ''
+        image_url: item.image_url || '',
+        library_image_id: item.library_image_id || 0,
+        notify_manual: item.notify_manual,
     }));
-}
+};
+
+// resolveReplyRuleExpressions 解析规则草稿中的表达式集合并回退兼容单关键词。
+const resolveReplyRuleExpressions = (rule: Partial<ReplyRule>): string[] => {
+    // rawExpressions 保存新字段或旧 keyword 构成的表达式输入。
+    const rawExpressions = Array.isArray(rule.expressions) ? rule.expressions : [rule.keyword || ''];
+    // result 保存去除空白和重复项后的请求表达式。
+    const result: string[] = [];
+    for (const /* candidate 是当前待提交的表达式草稿。 */ candidate of rawExpressions) {
+        // expression 是当前表达式的规范化文本。
+        const expression = typeof candidate === 'string' ? candidate.trim() : '';
+        if (expression && !result.includes(expression)) result.push(expression);
+    }
+    if (result.length === 0) {
+        // legacyKeyword 保存空表达式集合时的兼容单关键词。
+        const legacyKeyword = typeof rule.keyword === 'string' ? rule.keyword.trim() : '';
+        if (legacyKeyword) result.push(legacyKeyword);
+    }
+    return result.length ? result : [''];
+};
 
 // resolveReplyRuleItemIDs 解析规则草稿的关联商品集合，优先使用多值集合并回退兼容单值。
 const resolveReplyRuleItemIDs = (rule: Partial<ReplyRule>): string[] => {
@@ -508,25 +578,31 @@ const resolveReplyRuleItemIDs = (rule: Partial<ReplyRule>): string[] => {
     return result;
 };
 
-// updateReplyRule 更新回复规则。
+// updateReplyRule 更新回复规则，并同时提交多表达式和匹配模式。
 export const updateReplyRule = async (rule: Partial<ReplyRule>, cookieId: string): Promise<OperationResponse> => {
-	// type 规则类型，用于当前 API 处理流程。
-	const type = rule.type || 'text';
-	// itemIDs 是当前草稿需要关联的商品标识集合。
-	const itemIDs = resolveReplyRuleItemIDs(rule);
-	// payload 请求载荷，用于当前 API 处理流程。
-	const payload = {
-		keyword: rule.keyword || '',
-		reply: type === 'text' ? (rule.reply_content || '') : '',
-		item_id: itemIDs[0] || '',
-		item_ids: itemIDs,
-		type,
-		image_url: type === 'image' ? (rule.image_url || '') : '',
-	};
-	return rule.id
-		? runContractRequest(/* signal 控制关键词规则更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/reply-rules/{cid}/typed/{id}', { params: { path: { cid: cookieId, id: String(rule.id) } }, body: payload as never, signal }))
-		: runContractRequest(/* signal 控制关键词规则创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/reply-rules/{cid}/items', { params: { path: { cid: cookieId } }, body: payload as never, signal }));
-}
+    // type 保存当前规则的文字或图片回复类型。
+    const type = rule.type || 'text';
+    // expressions 保存兼容旧 keyword 后的规范化表达式集合。
+    const expressions = resolveReplyRuleExpressions(rule);
+    // itemIDs 是当前草稿需要关联的商品标识集合。
+    const itemIDs = resolveReplyRuleItemIDs(rule);
+    // payload 是同时兼容旧字段和新多表达式字段的请求载荷。
+    const payload = {
+        keyword: expressions[0] || '',
+        expressions,
+        match_type: normalizeReplyMatchType(rule.match_type),
+        reply: type === 'text' ? (rule.reply_content || '') : '',
+        item_id: itemIDs[0] || '',
+        item_ids: itemIDs,
+        type,
+        image_url: type === 'image' && !rule.library_image_id ? (rule.image_url || '') : '',
+        library_image_id: type === 'image' ? (rule.library_image_id || 0) : 0,
+        notify_manual: rule.notify_manual === true,
+    };
+    return rule.id
+        ? runContractRequest(/* signal 控制关键词规则更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/reply-rules/{cid}/typed/{id}', { params: { path: { cid: cookieId, id: String(rule.id) } }, body: payload as never, signal }))
+        : runContractRequest(/* signal 控制关键词规则创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/reply-rules/{cid}/items', { params: { path: { cid: cookieId } }, body: payload as never, signal }));
+};
 
 // deleteReplyRule 删除回复规则。
 export const deleteReplyRule = async (id: string, cookieId: string): Promise<OperationResponse> => {
@@ -553,7 +629,8 @@ export const getDefaultReply = async (cookieId: string): Promise<DefaultReply> =
     enabled: result.enabled || false,
     reply_content: result.reply_content || '',
     reply_once: result.reply_once || false,
-    reply_image_url: result.reply_image_url || ''
+    reply_image_url: result.reply_image_url || '',
+    reply_library_image_id: result.reply_library_image_id || 0
   };
 };
 
@@ -563,7 +640,8 @@ export const updateDefaultReply = async (cookieId: string, data: Partial<Default
     enabled: data.enabled ?? false,
     reply_content: data.reply_content || '',
     reply_once: data.reply_once ?? false,
-    reply_image_url: data.reply_image_url || ''
+    reply_image_url: data.reply_library_image_id ? '' : (data.reply_image_url || ''),
+    reply_library_image_id: data.reply_library_image_id || 0
   } as never, signal }));
 };
 
@@ -575,4 +653,168 @@ export const deleteDefaultReply = async (cookieId: string): Promise<OperationRes
 // clearDefaultReplyRecords 清理默认回复记录。
 export const clearDefaultReplyRecords = async (cookieId: string): Promise<OperationResponse> => {
 	return runContractRequest(/* signal 控制默认回复记录清理请求的取消和超时。 */ signal => contractClient.POST('/api/v1/default-replies/{cid}/clear-records', { params: { path: { cid: cookieId } }, body: {} as never, signal }));
+};
+
+// Item Greeting
+// normalizeItemGreeting 把服务端规则 DTO 归一为 UI 模型，缺失字段使用安全默认值。
+const normalizeItemGreeting = (raw: unknown): ItemGreetingRule => {
+  // dto 是待归一的原始规则对象。
+  const dto = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    id: typeof dto.id === 'number' ? dto.id : 0,
+    cookie_id: typeof dto.cookie_id === 'string' ? dto.cookie_id : '',
+    name: typeof dto.name === 'string' ? dto.name : '',
+    enabled: dto.enabled === true,
+    reply_content: typeof dto.reply_content === 'string' ? dto.reply_content : '',
+    reply_image_url: typeof dto.reply_image_url === 'string' ? dto.reply_image_url : '',
+    reply_library_image_id: typeof dto.reply_library_image_id === 'number' ? dto.reply_library_image_id : 0,
+    item_ids: Array.isArray(dto.item_ids) ? dto.item_ids.filter(/* itemID 是服务端返回的商品标识。 */ (itemID): itemID is string => typeof itemID === 'string') : [],
+  };
+};
+
+// getItemGreetings 读取商品首次回复规则；accountID 为空时返回当前用户全部账号的规则。
+export const getItemGreetings = async (accountID?: string, options?: RequestControlOptions): Promise<ItemGreetingRule[]> => {
+  // response 保存规则列表接口的成功响应。
+  const response = await runContractRequest(/* signal 控制首次回复规则读取的取消和超时。 */ signal => contractClient.GET('/api/v1/reply-rules/greetings', { params: { query: { cookie_id: accountID || undefined } }, signal }), options) as unknown;
+  return collectionFrom<unknown>(response, ['data', 'items', 'rules']).map(normalizeItemGreeting);
+};
+
+// saveItemGreeting 创建（id 为 0）或更新商品首次回复规则，返回服务端确认的规则。
+export const saveItemGreeting = async (rule: ItemGreetingRule): Promise<ItemGreetingRule> => {
+  // body 是创建和更新共用的请求载荷。
+  const body = { cookie_id: rule.cookie_id, name: rule.name, enabled: rule.enabled, reply_content: rule.reply_content, reply_image_url: rule.reply_library_image_id ? '' : rule.reply_image_url, reply_library_image_id: rule.reply_library_image_id, item_ids: rule.item_ids };
+  // response 保存写入接口返回的规则。
+  const response = rule.id
+    ? await runContractRequest(/* signal 控制首次回复规则更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/reply-rules/greetings/{id}', { params: { path: { id: rule.id } }, body, signal }))
+    : await runContractRequest(/* signal 控制首次回复规则创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/reply-rules/greetings', { body, signal }));
+  return normalizeItemGreeting(response);
+};
+
+// deleteItemGreeting 删除商品首次回复规则。
+export const deleteItemGreeting = async (id: number): Promise<OperationResponse> =>
+  runContractRequest(/* signal 控制首次回复规则删除请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/reply-rules/greetings/{id}', { params: { path: { id } }, signal }));
+
+// clearItemGreetingRecords 清空账号的首次回复发送记录，使买家下次咨询时重新触发。
+export const clearItemGreetingRecords = async (cookieID: string): Promise<OperationResponse> =>
+  runContractRequest(/* signal 控制首次回复记录清理请求的取消和超时。 */ signal => contractClient.POST('/api/v1/reply-rules/greetings/clear-records/{cookie_id}', { params: { path: { cookie_id: cookieID } }, body: {} as never, signal }));
+
+// AGENT_REPLY_TEST_STATUSES 是连接测试允许的诊断状态，未知值按不可达处理。
+const AGENT_REPLY_TEST_STATUSES: readonly AgentReplyTestStatus[] = ['ok', 'http_error', 'invalid_response', 'unreachable'];
+
+// normalizeAgentReplySettings 把服务端配置 DTO 归一为 UI 模型，缺失字段使用与后端一致的默认值。
+const normalizeAgentReplySettings = (raw: unknown, accountID: string): AgentReplySettings => {
+  // dto 是待归一的原始配置对象。
+  const dto = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    cookie_id: typeof dto.cookie_id === 'string' && dto.cookie_id ? dto.cookie_id : accountID,
+    enabled: dto.enabled === true,
+    endpoint_url: typeof dto.endpoint_url === 'string' ? dto.endpoint_url : '',
+    token_configured: dto.token_configured === true,
+    request_timeout_seconds: typeof dto.request_timeout_seconds === 'number' ? dto.request_timeout_seconds : 15,
+    max_session_seconds: typeof dto.max_session_seconds === 'number' ? dto.max_session_seconds : 120,
+    order_context_enabled: dto.order_context_enabled === true,
+  };
+};
+
+// agentReplyTokenBody 把表单的令牌命令转换为请求体；只有 replace 才携带令牌明文。
+const agentReplyTokenBody = (payload: AgentReplyPayload) => ({ action: payload.token_action, value: payload.token_action === 'replace' ? payload.token_value : '' });
+
+// getAgentReplySettings 读取账号的 Agent 回复配置；未保存过时服务端返回默认关闭值。
+export const getAgentReplySettings = async (accountID: string, options?: RequestControlOptions): Promise<AgentReplySettings> => {
+  // response 保存配置读取接口的成功响应。
+  const response = await runContractRequest(/* signal 控制 Agent 配置读取的取消和超时。 */ signal => contractClient.GET('/api/v1/agent-replies/{cookie_id}', { params: { path: { cookie_id: accountID } }, signal }), options) as unknown;
+  return normalizeAgentReplySettings(response, accountID);
+};
+
+// saveAgentReplySettings 保存账号的 Agent 回复配置，返回服务端确认的配置（不含令牌）。
+export const saveAgentReplySettings = async (accountID: string, payload: AgentReplyPayload): Promise<AgentReplySettings> => {
+  // response 保存配置写入接口返回的配置摘要。
+  const response = await runContractRequest(/* signal 控制 Agent 配置保存请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/agent-replies/{cookie_id}', {
+    params: { path: { cookie_id: accountID } },
+    body: {
+      enabled: payload.enabled,
+      endpoint_url: payload.endpoint_url,
+      request_timeout_seconds: payload.request_timeout_seconds,
+      max_session_seconds: payload.max_session_seconds,
+      order_context_enabled: payload.order_context_enabled,
+      token: agentReplyTokenBody(payload),
+    },
+    signal,
+  })) as unknown;
+  return normalizeAgentReplySettings(response, accountID);
+};
+
+// testAgentReplyConnection 用表单草稿向 Agent 发送一次 ping；retain 令牌时服务端使用已保存令牌。
+export const testAgentReplyConnection = async (accountID: string, payload: AgentReplyPayload, options?: RequestControlOptions): Promise<AgentReplyTestResult> => {
+  // response 保存连接测试接口的诊断响应。
+  const response = await runContractRequest(/* signal 控制 Agent 连接测试的取消和超时。 */ signal => contractClient.POST('/api/v1/agent-replies/{cookie_id}/test', {
+    params: { path: { cookie_id: accountID } },
+    body: { endpoint_url: payload.endpoint_url, request_timeout_seconds: payload.request_timeout_seconds, token: agentReplyTokenBody(payload) },
+    signal,
+  }), options) as unknown;
+  // dto 是待归一的诊断对象。
+  const dto = (response && typeof response === 'object' ? response : {}) as Record<string, unknown>;
+  // status 是校验后的诊断状态，未知值退回不可达。
+  const status = AGENT_REPLY_TEST_STATUSES.find(/* candidate 是允许的诊断状态。 */ candidate => candidate === dto.status) ?? 'unreachable';
+  return {
+    status,
+    status_code: typeof dto.status_code === 'number' ? dto.status_code : 0,
+    duration_ms: typeof dto.duration_ms === 'number' ? dto.duration_ms : 0,
+    handled: dto.handled === true,
+    working: dto.working === true,
+    reply_count: typeof dto.reply_count === 'number' ? dto.reply_count : 0,
+  };
+};
+
+// normalizeAuditEvent 把传输层事件转换为 UI 模型；秒级时间换算为毫秒。
+const normalizeAuditEvent = (item: AutomationAuditEventTransport): AutomationAuditEvent => ({
+  id: item.id,
+  cookieId: item.cookie_id,
+  orderId: item.order_id,
+  itemId: item.item_id,
+  ruleId: item.rule_id,
+  runId: item.run_id,
+  triggerType: item.trigger_type,
+  source: item.source,
+  eventType: item.event_type,
+  status: item.status,
+  actionType: item.action_type,
+  summary: item.summary,
+  reason: item.reason,
+  createdAtMs: item.created_at * 1000,
+});
+
+// getAutomationAuditEvents 分页读取规则日志；调用方通过 signal 在筛选变化或卸载时取消旧请求。
+export const getAutomationAuditEvents = async (query: AutomationAuditQuery, options?: RequestControlOptions): Promise<AutomationAuditPage> => {
+  // response 是通过契约客户端读取的分页响应，空筛选项省略。
+  const response: AutomationAuditEventListTransport = await runContractRequest(/* signal 绑定当前规则日志请求的生命周期。 */ signal => contractClient.GET('/api/v1/automation-audit-events', {
+    params: {
+      query: {
+        cookie_id: query.cookieId || undefined,
+        status: query.status || undefined,
+        trigger_type: query.triggerType || undefined,
+        search: query.search.trim() || undefined,
+        run_id: query.runId > 0 ? query.runId : undefined,
+        page: query.page,
+        page_size: query.pageSize,
+      },
+    },
+    signal,
+  }), options);
+  return { events: response.data.map(normalizeAuditEvent), total: response.total, totalPages: Math.max(1, response.total_pages) };
+};
+
+// getAuditOrderDeliveredCards 按需读取订单已发出的卡密正文；只在用户主动点击查看时调用，升级前的订单返回空数组。
+export const getAuditOrderDeliveredCards = async (orderId: string, options?: RequestControlOptions): Promise<AuditDeliveredCard[]> => {
+  // result 是订单已发卡密响应，明文只存在于本次请求结果中。
+  const result = await runContractRequest(/* signal 绑定当前查看操作的生命周期。 */ signal => contractClient.GET('/api/v1/orders/{order_id}/delivered-cards', {
+    params: { path: { order_id: orderId } },
+    signal,
+  }), options);
+  return result.data.map(/* item 是一条传输层售出记录。 */ item => ({
+    id: item.id,
+    cardName: item.card_name,
+    content: item.content,
+    deliveredAtMs: (item.sold_at || item.created_at) * 1000,
+  }));
 };
