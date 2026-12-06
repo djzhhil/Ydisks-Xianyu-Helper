@@ -75,19 +75,20 @@ Ydisks 支持管理渠道、推广账号、原始链接、推广短链与域名�
 | 自动化中心 | 拍下未付款自动改价、付款后自动发货、分阶段砍价免拼、评价后赠品、超时未评价提醒、失败任务恢复、人工处理通知与幂等检查点 |
 | 账号自动任务 | 基于本地记录的买家确认收货事实执行自动评价、按北京时间每日擦亮、手动立即执行、执行记录与幂等保护 |
 | 卡密库存 | 文本、批量卡密、图片和 API 四种交付类型，库存追加、批量导入、规格与延迟发送 |
-| 商品管理 | 商品同步、手工关联、单商品单规格/多规格发布、规格图片与商品图片排序、CSV/XLSX/TSV 与可选 ZIP 批量铺货、关键词获取默认类目、逐行类目优先、自动识别与“电子资料”最终兜底、任务恢复与结果导出；列表同步依据 `detailParams.isSKU` 判断多规格，字段缺失或为 `false` 均按非多规格处理，不再访问详情页 |
+| 商品管理 | 账号级“售出后自动上架”（仅限网页端可编辑类目，鱼小铺用户请勿开启）、商品库存调整（单规格/多规格，库存变化时拒绝覆盖）、商品同步、手工关联、单商品单规格/多规格发布、规格图片与商品图片排序、CSV/XLSX/TSV 与可选 ZIP 批量铺货、关键词获取默认类目、逐行类目优先、自动识别与“电子资料”最终兜底、任务恢复与结果导出；列表同步依据 `detailParams.isSKU` 判断多规格，字段缺失或为 `false` 均按非多规格处理，不再访问详情页 |
 | 发货模板 | 多条顺序消息、订单/买家/卡密/自定义变量和可复用的自动化发货内容 |
 | 资源库 | 可复用的图片库与商品模板，一次发布到多个账号；模板支持从 Excel 导入（单次最多 300 行），批量铺货表格可引用共享发货模板并逐行填写变量 |
 | 订单管理 | 订单同步、编辑、未付款订单改价、平台发货、补发卡密、仅确认发货及异常状态处理 |
-| AI 回复 | OpenAI 兼容 API、模型发现、完整连接链路测试、“仅砍价”与“全场景客服”模式、商品级启停与专属资料、自定义提示词、议价轮次和让价范围控制，可选向 AI 提供买家本地订单阶段 |
-| Agent 回复 | 把未命中关键词的买家消息转发给你自己的外部 HTTP Agent（协议 v1、可选 Bearer Token、支持轮询长耗时回复）并发送其文字/图片回复，可选携带买家订单阶段；Agent 不处理时回落到 AI 与默认回复 |
+| AI 回复 | OpenAI 兼容或 Anthropic API、可选买家图片识别（全场景客服模式）、模型发现、完整连接链路测试、“仅砍价”与“全场景客服”模式、商品级启停与专属资料、自定义提示词、议价轮次和让价范围控制，可选向 AI 提供买家本地订单阶段 |
+| Agent 回复 | 把未命中关键词的买家消息转发给你自己的外部 HTTP Agent（协议 v1、可选 Bearer Token、支持轮询长耗时回复）并发送其文字/图片回复，可选携带买家订单阶段；Agent 不处理时回落到 AI 与默认回复；协议可选，除 v1 外可对接 Dify（云端或自建）与 FastGPT 工作流 Agent（域名自定义，会话记忆由平台维护），或直接调用 OpenAI 兼容、Anthropic 大模型接口（单次请求、附带买家图片）；买家分段发送的消息按可配置的等待时间合并成一次请求 |
 | 人工介入暂停 | 你在闲鱼 App/网页版或本系统聊天页亲自回复买家后，该会话在设定时间内暂停自动回复（只暂停 AI 或全部）；关键词规则可在买家要求转人工时通知你 |
 | 销售统计 | 按时间范围统计营收，与数据看板互补 |
 | 浅色/深色主题 | 跟随系统、浅色、深色三种主题，可在侧边栏或移动端“更多”抽屉切换并按浏览器记忆；品牌蓝保持不变，深色大面积背景为纯灰 |
 | 运行日志 | 仅管理员可见的内存日志查看页，支持等级、来源与关键词过滤，条目带调用位置、路由、运行与请求 ID 并已脱敏 |
 | 请求频率控制 | 账号级 MTOP 节流、遇风控立即中止的有界批次，以及风控后暂停该账号自动评价与擦亮的账号级阻断 |
 | 数据看板 | 活跃账号、订单、营收、库存、商品销量与金额统计 |
-| 通知告警 | Bark、钉钉、飞书、企业微信、Telegram、邮件和自定义 Webhook |
+| 通知告警 | Bark、钉钉、飞书、企业微信、Telegram、邮件、自定义 Webhook 和 Agent 事件 |
+| AI Agent 运营 | 供可执行命令行的 Agent 使用的 `ydxianyu-cli`（`npm install -g @ydisks/ydxianyu-cli`，随正式版本发布）与运营 Skill、带签名的 Agent 事件推送、令牌每小时写预算与审计，见 [AI Agent 接入](docs/wiki/AI-Agent-CLI.zh-CN.md) |
 | 数据存储 | SQLite、MySQL、PostgreSQL，内置按方言执行的 Goose 数据库迁移 |
 | 安全能力 | 管理端会话、敏感字段 AES-256-GCM 加密、日志脱敏和出站地址校验 |
 | 容器部署 | PostgreSQL 17、健康检查、持久化卷、GHCR amd64/arm64 多架构镜像 |
@@ -248,7 +249,7 @@ Linux 安装包的 `install.sh` 必须在与安装包相同架构的 Linux 主�
 包含对应架构的 Playwright driver、Chromium 和 headless shell；安装时只安装 Chromium 所需
 系统库，不会从 Debian 仓库重新安装 Chromium。
 
-本地 macOS 打包必须先构建嵌入式前端和三个随包分发的可执行文件；`build-pkg.sh` 在 runtime 缺失时会自动调用
+本地 macOS 打包必须先构建嵌入式前端和四个随包分发的可执行文件；`build-pkg.sh` 在 runtime 缺失时会自动调用
 `prepare-runtime.sh`，不需要手工复制 Chromium、driver 或 headless shell：
 
 ```bash
@@ -258,6 +259,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 

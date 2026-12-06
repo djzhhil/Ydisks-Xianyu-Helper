@@ -12,6 +12,8 @@ type cookieDetailResponse struct {
 	AutoConsign bool `json:"auto_consign"`
 	// AutoBargain 表示砍价“待刀成”阶段是否自动免拼。
 	AutoBargain bool `json:"auto_bargain"`
+	// AutoRelist 表示商品售出后是否自动重新上架。
+	AutoRelist bool `json:"auto_relist"`
 	// ConsignProofMode 是确认发货携带凭证的模式：delivery 卡密/模板全文，fixed 固定文字，none 不携带。
 	ConsignProofMode string `json:"consign_proof_mode"`
 	// ConsignProofText 是固定文字模式下提交给平台的用户自填文字。
@@ -20,6 +22,8 @@ type cookieDetailResponse struct {
 	ManualTakeoverMinutes int `json:"manual_takeover_minutes"`
 	// ManualTakeoverScope 是人工介入暂停范围：ai 只暂停 Agent 与 AI，all 暂停全部自动回复。
 	ManualTakeoverScope string `json:"manual_takeover_scope"`
+	// ReplyMergeSeconds 是买家分段消息的合并等待秒数（1–10）：买家最后一条消息之后安静这么久才开始生成 AI/Agent 回复。
+	ReplyMergeSeconds int `json:"reply_merge_seconds"`
 	// Remark 是账号备注。
 	Remark string `json:"remark"`
 	// PauseDuration 是暂停时长，单位为分钟。

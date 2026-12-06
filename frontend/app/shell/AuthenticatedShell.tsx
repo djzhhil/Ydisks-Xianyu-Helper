@@ -6,6 +6,7 @@ import { useThemePreference } from '../../shared/browser/useThemePreference';
 import { requestChatAccount } from '../../shared/browser/chatAccountTarget';
 import { useChatTitleNotification } from '../features/chat/titleNotification';
 import { getHealth } from '../features/system/api';
+import { useLatestRelease } from '../features/system/releaseCheck';
 import type { BuildInfo } from '../features/system/types';
 import type { ChatDeepLink } from '../router/routes';
 
@@ -63,11 +64,16 @@ const PublishSpecsEditor = lazy(/* 规格编辑器随商品页面路由加载。
 const PublishImagesEditor = lazy(/* 图片编辑器随商品页面路由加载。 */ () => import('../features/items/components/PublishImagesEditor').then(/* module 提供图片编辑器的具名导出。 */ module => ({ default: module.PublishImagesEditor })));
 // ItemAISettingsModal 在商品页面中按需加载，保持商品主分片在预算内。
 const ItemAISettingsModal = lazy(/* 商品 AI 弹窗随商品页面路由加载。 */ () => import('../features/items/components/ItemAISettingsModal').then(/* module 提供商品 AI 弹窗的具名导出。 */ module => ({ default: module.ItemAISettingsModal })));
+// ItemStockModal 在商品页面中按需加载，保持商品主分片在预算内。
+const ItemStockModal = lazy(/* 商品库存弹窗随商品页面路由加载。 */ () => import('../features/items/components/ItemStockModal').then(/* module 提供商品库存弹窗的具名导出。 */ module => ({ default: module.ItemStockModal })));
 // LibraryImagePicker 供商品页单品发布按需使用，图片库代码仅在打开选择器时加载。
 const LibraryImagePicker = lazy(/* 图片库选择器随商品页面路由按需加载。 */ () => import('../features/library/components/LibraryImagePicker'));
 // ResourceLibrary 是按需加载的本地资源库页面（商品模板与图片库）。
 // LibraryImageChooser 供规则、卡密、发货模板和聊天页单选图片库图片，仅在打开选择器时加载。
 const LibraryImageChooser = lazy(/* 图片库单选器随使用它的页面按需加载。 */ () => import('../features/library/components/LibraryImageChooser'));
+
+// CardCreateDialog 是“新建卡密”弹窗，经应用壳注入资源库与规则页，使其能在选择卡密处就地新建，且 feature 之间不互相导入。
+const CardCreateDialog = lazy(/* 新建卡密弹窗在首次打开时按需加载。 */ () => import('../features/cards/components/CardCreateDialog'));
 
 // PublishLocationField 与 PublishCategoryField 是商品管理发布使用的定位/手动选点与类目推荐字段，经应用壳注入资源库以避免特性之间互相导入。
 // PublishLocationField 是按需加载的发货地字段。
@@ -150,15 +156,16 @@ export const AppContent: React.FC<AppContentProps> = ({
       case 'orders': return <OrderList />;
       case 'sales': return <SalesStats />;
       case 'cards': return <CardList libraryImageChooser={LibraryImageChooser} />;
-      case 'items': return <ItemList onConfigureDelivery={handleConfigureDelivery} publishSpecsEditor={PublishSpecsEditor} publishImagesEditor={PublishImagesEditor} itemAISettingsModal={ItemAISettingsModal} libraryImagePicker={LibraryImagePicker} />;
+      case 'items': return <ItemList onConfigureDelivery={handleConfigureDelivery} publishSpecsEditor={PublishSpecsEditor} publishImagesEditor={PublishImagesEditor} itemAISettingsModal={ItemAISettingsModal} itemStockModal={ItemStockModal} libraryImagePicker={LibraryImagePicker} />;
       case 'rules': return <Rules
         initialDeliveryTarget={deliveryRuleTarget}
         onDeliveryTargetHandled={onDeliveryTargetHandled}
         auditPanel={AutomationAuditPanel}
         libraryImageChooser={LibraryImageChooser}
+        cardCreateDialog={CardCreateDialog}
       />;
       case 'delivery-templates': return <DeliveryTemplates libraryImageChooser={LibraryImageChooser} />;
-      case 'library': return <ResourceLibrary onBatchStarted={onNavigateToItems} locationField={PublishLocationField} categoryField={PublishCategoryField} />;
+      case 'library': return <ResourceLibrary onBatchStarted={onNavigateToItems} locationField={PublishLocationField} categoryField={PublishCategoryField} cardCreateDialog={CardCreateDialog} libraryImageChooser={LibraryImageChooser} />;
       case 'notifications': return <Notifications isAdmin={isAdmin} feishuBindingPanel={FeishuBindingPanel} />;
       case 'logs': return isAdmin ? <RuntimeLogs /> : <Dashboard />;
       case 'settings': return isAdmin ? <Settings /> : <Dashboard />;
@@ -189,6 +196,10 @@ const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({
 }) => {
   // buildInfo 保存壳层加载的公开构建版本，侧边栏保持为无请求的共享展示组件。
   const [buildInfo, setBuildInfo] = useState<BuildInfo>({ version: 'dev', commit: 'unknown' });
+  // latestVersion 是 GitHub 上高于当前运行版本的最新 Release 标签，仅用于提示。
+  const latestVersion = useLatestRelease(buildInfo.version);
+  // displayBuildInfo 把更新提示附加到传给导航组件的版本信息上。
+  const displayBuildInfo = { ...buildInfo, latestVersion };
   // hasUnreadChatMessage 保存侧边栏在线聊天入口的服务端/实时聚合未读状态，不因导航动作改变。
   const { hasUnreadChatMessage } = useChatTitleNotification();
 
@@ -226,7 +237,7 @@ const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({
       onToggleCollapsed={onToggleCollapsed}
       onNavigate={onNavigate}
       onLogout={onLogout}
-      buildInfo={buildInfo}
+      buildInfo={displayBuildInfo}
       hasUnreadChatMessage={hasUnreadChatMessage}
       themePreference={themePreference}
       onCycleTheme={cycleThemePreference}
@@ -255,7 +266,7 @@ const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({
     <MobileNav
       activeTab={activeTab}
       isAdmin={isAdmin}
-      buildInfo={buildInfo}
+      buildInfo={displayBuildInfo}
       hasUnreadChatMessage={hasUnreadChatMessage}
       onNavigate={onNavigate}
       onLogout={onLogout}

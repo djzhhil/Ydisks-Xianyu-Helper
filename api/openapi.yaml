@@ -242,6 +242,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/access-tokens/{token_id}/audit":
+    get:
+      operationId: getApiV1AccessTokensBytoken_idAudit
+      summary: 读取令牌最近 200 条写请求审计（保留 30 天）
+      security: [{cookieAuth: []}]
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIAccessTokenAuditResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 需要浏览器登录会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/token-info":
+    get:
+      operationId: getApiV1TokenInfo
+      summary: 外部令牌读取自身前缀、权限和写预算
+      security: [{bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenInfoResponse'
+        '400':
+          description: 浏览器会话没有令牌信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/account-tasks/{cid}":
     get:
       operationId: getApiV1AccountTasksBycid
@@ -2685,6 +2744,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 卡密仍被自动化规则引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: 统一错误响应
           content:
@@ -4225,6 +4290,141 @@ paths:
                 $ref: '#/components/schemas/ItemPlatformLifecycleErrorResponse'
         '501':
           description: 当前平台客户端不支持该能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/items/{cookie_id}/{item_id}/stock":
+    get:
+      operationId: getApiV1ItemsBycookie_idByitem_idStock
+      summary: 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求）
+      security: [{cookieAuth: []}]
+      parameters:
+        - name: cookie_id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: item_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 商品当前库存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemStockResponse'
+        '400':
+          description: 请求参数无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 账号不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 账号凭证已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 商品类目暂不支持网页端编辑，请在闲鱼 App 中修改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: 当前平台客户端不支持该能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: 平台失败、要求安全验证或账号登录已失效（见 code）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      operationId: putApiV1ItemsBycookie_idByitem_idStock
+      summary: 修改当前用户闲鱼商品的库存（先读最新详情再提交，两次平台请求，失败不重试）
+      description: >
+        单规格提交 quantity（1 到 999999）与 expected_quantity；多规格提交全部规格行 skus
+        （每行 key、quantity 0 到 999999、expected_quantity，且至少一行大于 0）。
+        expected_quantity 与平台当前库存不一致时返回 409 item_stock_changed 且不提交。
+      security: [{cookieAuth: []}]
+      parameters:
+        - name: cookie_id
+          in: path
+          required: true
+          schema: {type: string}
+        - name: item_id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemStockUpdateRequest'
+      responses:
+        '200':
+          description: 平台已修改库存且账号会话写回成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemStockUpdateResponse'
+        '400':
+          description: 请求参数无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 账号不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 账号凭证已变化（account_credential_changed），或库存已在平台侧变化（item_stock_changed）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 商品类目暂不支持网页端编辑（item_edit_unsupported），请在闲鱼 App 中修改库存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: 当前平台客户端不支持该能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: 平台失败、要求安全验证、账号登录已失效，或平台已修改但账号会话写回失败（platform_stock_updated_cookie_persist_failed）
           content:
             application/json:
               schema:
@@ -8776,6 +8976,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: AI 上游服务读取模型失败的统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/settings/ai-test":
     post:
       operationId: postApiV1SettingsAiTest
@@ -9434,7 +9640,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/NotificationUncertainOutboxItem'}}
     AutomationRunIssue:
       type: object
-      required: [id, cookie_id, order_id, trigger_type, error_message, issue_kind, allowed_resolutions, action_cursor, sent_count, updated_at]
+      required: [id, cookie_id, order_id, trigger_type, error_message, issue_kind, allowed_resolutions, action_cursor, sent_count, updated_at, rule_deleted]
       properties:
         id: {type: integer}
         cookie_id: {type: string}
@@ -9446,6 +9652,7 @@ components:
         action_cursor: {type: integer}
         sent_count: {type: integer}
         updated_at: {type: string}
+        rule_deleted: {type: boolean}
     DeferredAutomationIssue:
       type: object
       required: [id, cookie_id, trigger_type, error_message, attempt_count, updated_at]
@@ -9501,9 +9708,11 @@ components:
         delivery_count: {type: integer}
     AutomationTemplateBindingRequest:
       type: object
-      required: [key, card_id, delivery_count]
+      description: 变量键用 key 或 variable_key 给出（后者与读取接口一致），同时给出时必须相同。
+      required: [card_id, delivery_count]
       properties:
         key: {type: string}
+        variable_key: {type: string}
         card_id: {type: integer}
         delivery_count: {type: integer}
     AutomationActionRequest:
@@ -9760,11 +9969,23 @@ components:
         order_context_enabled:
           type: boolean
           description: 是否在 message 事件中携带买家在当前商品下的本地订单阶段；省略时保留已保存的值。
+        protocol:
+          type: string
+          enum: [v1, openai, anthropic, dify, fastgpt]
+          description: 回复协议：v1 为项目自定义的 Agent 协议；openai、anthropic 直接调用大模型接口；dify、fastgpt 调用 Dify / FastGPT 工作流 Agent 平台（endpoint_url 为用户自定义的平台地址，令牌为应用 API Key，会话记忆由平台维护）。省略时保留已保存的值（新账号为 v1）。
+        model:
+          type: string
+          maxLength: 255
+          description: openai/anthropic 协议使用的模型标识；省略时保留已保存的值，v1 协议忽略。
+        system_prompt:
+          type: string
+          maxLength: 2000
+          description: openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词；省略时保留已保存的值，v1 协议忽略。
         token:
           $ref: '#/components/schemas/AgentReplyTokenCommand'
     AgentReplySettingsResponse:
       type: object
-      required: [cookie_id, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled]
+      required: [cookie_id, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled, protocol, model, system_prompt]
       properties:
         cookie_id: {type: string}
         enabled: {type: boolean}
@@ -9773,12 +9994,17 @@ components:
         request_timeout_seconds: {type: integer}
         max_session_seconds: {type: integer}
         order_context_enabled: {type: boolean}
+        protocol: {type: string, enum: [v1, openai, anthropic, dify, fastgpt]}
+        model: {type: string}
+        system_prompt: {type: string}
     AgentReplyTestRequest:
       type: object
       required: [endpoint_url]
       properties:
         endpoint_url: {type: string, maxLength: 2048}
         request_timeout_seconds: {type: integer, minimum: 0, maximum: 30}
+        protocol: {type: string, enum: [v1, openai, anthropic, dify, fastgpt], description: 待测试的协议；省略按 v1 处理。}
+        model: {type: string, maxLength: 255, description: openai/anthropic 协议待测试的模型标识。}
         token:
           $ref: '#/components/schemas/AgentReplyTokenCommand'
     AgentReplyTestResponse:
@@ -9928,7 +10154,7 @@ components:
         price: {type: string}
         original_price: {type: string}
         quantity: {type: integer, minimum: 1}
-        postage_mode: {type: string}
+        postage_mode: {type: string, enum: [free, distance, fixed, none], description: "省略或为空按 free 处理；服务端也接受批量铺货使用的同义写法（如 包邮、free_shipping）"}
         postage: {type: string}
         location: {type: string}
         category_id: {type: string, description: 可选的闲鱼类目主键}
@@ -10521,7 +10747,7 @@ components:
           type: string
     AccountDetailResponse:
       type: object
-      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, consign_proof_mode, consign_proof_text, manual_takeover_minutes, manual_takeover_scope, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
+      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, auto_relist, consign_proof_mode, consign_proof_text, manual_takeover_minutes, manual_takeover_scope, reply_merge_seconds, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
       properties:
         id:
           type: string
@@ -10535,6 +10761,9 @@ components:
           type: boolean
         auto_bargain:
           type: boolean
+        auto_relist:
+          type: boolean
+          description: 商品售出后是否通过网页端编辑接口自动重新上架；默认关闭，不支持网页端编辑的类目不会上架。
         consign_proof_mode:
           type: string
           enum: [delivery, fixed, none]
@@ -10551,6 +10780,11 @@ components:
           type: string
           enum: [ai, all]
           description: 人工介入暂停范围：ai 只暂停外部 Agent 与 AI 回复，all 暂停全部自动回复。
+        reply_merge_seconds:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: 买家分段消息的合并等待秒数：买家最后一条消息之后安静这么久才开始生成 AI/Agent 回复，期间收到的消息会合并成一次请求。
         remark:
           type: string
         pause_duration:
@@ -10610,6 +10844,9 @@ components:
           type: boolean
         auto_bargain:
           type: boolean
+        auto_relist:
+          type: boolean
+          description: 商品售出后是否通过网页端编辑接口自动重新上架；默认关闭，不支持网页端编辑的类目不会上架。
         consign_proof_mode:
           type: string
           enum: [delivery, fixed, none]
@@ -10627,6 +10864,11 @@ components:
           type: string
           enum: [ai, all]
           description: 人工介入暂停范围（ai 只暂停 Agent 与 AI，all 暂停全部自动回复）；省略时保持原值。
+        reply_merge_seconds:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: 买家分段消息的合并等待秒数（1–10）；省略时保持原值。
         pause_duration:
           type: integer
           minimum: 0
@@ -10773,6 +11015,10 @@ components:
           type: string
         api_key:
           type: string
+        protocol:
+          type: string
+          enum: [openai, anthropic]
+          description: 模型协议；省略时使用系统设置 ai_api_protocol（默认 openai）。
     AIModelsResponse:
       type: object
       required: [models]
@@ -10791,6 +11037,10 @@ components:
           type: string
         model:
           type: string
+        protocol:
+          type: string
+          enum: [openai, anthropic]
+          description: 模型协议；省略时使用系统设置 ai_api_protocol（默认 openai）。
     AIConnectionTestResponse:
       type: object
       required: [success, model, latency_ms, reply]
@@ -11750,6 +12000,65 @@ components:
             cookie_persisted: {type: boolean}
           additionalProperties: true
       additionalProperties: true
+    ItemStockResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data:
+          type: object
+          required: [item_id, multi_spec, quantity, skus]
+          properties:
+            item_id: {type: string}
+            multi_spec: {type: boolean}
+            quantity:
+              type: integer
+              description: 单规格商品库存；多规格商品为各规格库存之和
+            skus:
+              type: array
+              description: 多规格商品的规格行，单规格商品为空数组
+              items:
+                type: object
+                required: [key, label, price_cents, quantity]
+                properties:
+                  key: {type: string}
+                  label: {type: string}
+                  price_cents: {type: integer, format: int64}
+                  quantity: {type: integer}
+    ItemStockUpdateRequest:
+      type: object
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999999
+          description: 单规格商品的新库存
+        expected_quantity:
+          type: integer
+          minimum: 0
+          description: 单规格商品用户看到的原库存
+        skus:
+          type: array
+          description: 多规格商品的全部规格行；非空表示按多规格处理
+          items:
+            type: object
+            required: [key, quantity, expected_quantity]
+            properties:
+              key: {type: string}
+              quantity: {type: integer, minimum: 0, maximum: 999999}
+              expected_quantity: {type: integer, minimum: 0}
+    ItemStockUpdateResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data:
+          type: object
+          required: [item_id, message, cookie_persisted]
+          properties:
+            item_id: {type: string}
+            message: {type: string}
+            cookie_persisted: {type: boolean}
     ChatManualTakeoverUpdateRequest:
       type: object
       minProperties: 1
@@ -11763,13 +12072,19 @@ components:
           type: string
           enum: [ai, all]
           description: ai 只暂停 Agent 与 AI，all 暂停全部自动回复。
+        reply_merge_seconds:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: 买家分段消息的合并等待秒数（1–10）。
     ChatManualTakeoverSettingsResponse:
       type: object
-      required: [success, manual_takeover_minutes, manual_takeover_scope]
+      required: [success, manual_takeover_minutes, manual_takeover_scope, reply_merge_seconds]
       properties:
         success: {type: boolean}
         manual_takeover_minutes: {type: integer}
         manual_takeover_scope: {type: string, enum: [ai, all]}
+        reply_merge_seconds: {type: integer, minimum: 1, maximum: 10}
     APIAccessTokenCreateRequest:
       type: object
       required: [name, scopes]
@@ -11783,10 +12098,39 @@ components:
             type: string
             enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
+        write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
+    APIAccessTokenAuditEntry:
+      type: object
+      required: [id, method, path, status, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer, description: 响应状态码；0 表示结果未知}
+        created_at: {type: integer, format: int64}
+    APIAccessTokenAuditResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/APIAccessTokenAuditEntry'}
+    APITokenInfoResponse:
+      type: object
+      required: [success, prefix, scopes, write_limit_per_hour]
+      properties:
+        success: {type: boolean}
+        prefix: {type: string}
+        scopes:
+          type: array
+          items: {type: string}
+        write_limit_per_hour: {type: integer, description: 0 表示不限}
     APIAccessTokenSummary:
       type: object
-      required: [id, name, prefix, scopes, created_at, expires_at, last_used_at, revoked_at]
+      required: [id, name, prefix, scopes, created_at, expires_at, last_used_at, revoked_at, write_limit_per_hour]
       properties:
+        write_limit_per_hour: {type: integer, description: 每小时写请求上限；0 表示不限（仅升级前签发的令牌）}
         id: {type: string}
         name: {type: string}
         prefix: {type: string}

@@ -73,6 +73,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-tokens/{token_id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取令牌最近 200 条写请求审计（保留 30 天） */
+        get: operations["getApiV1AccessTokensBytoken_idAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/token-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 外部令牌读取自身前缀、权限和写预算 */
+        get: operations["getApiV1TokenInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account-tasks/{cid}": {
         parameters: {
             query?: never;
@@ -1171,6 +1205,28 @@ export interface paths {
         put?: never;
         /** 将当前用户拥有的闲鱼商品下架（不删除商品） */
         post: operations["postApiV1ItemsBycookie_idByitem_idUnpublish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{cookie_id}/{item_id}/stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求） */
+        get: operations["getApiV1ItemsBycookie_idByitem_idStock"];
+        /**
+         * 修改当前用户闲鱼商品的库存（先读最新详情再提交，两次平台请求，失败不重试）
+         * @description 单规格提交 quantity（1 到 999999）与 expected_quantity；多规格提交全部规格行 skus （每行 key、quantity 0 到 999999、expected_quantity，且至少一行大于 0）。 expected_quantity 与平台当前库存不一致时返回 409 item_stock_changed 且不提交。
+         *
+         */
+        put: operations["putApiV1ItemsBycookie_idByitem_idStock"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2640,6 +2696,7 @@ export interface components {
             action_cursor: number;
             sent_count: number;
             updated_at: string;
+            rule_deleted: boolean;
         };
         DeferredAutomationIssue: {
             id: number;
@@ -2682,8 +2739,10 @@ export interface components {
             card_id: number;
             delivery_count: number;
         };
+        /** @description 变量键用 key 或 variable_key 给出（后者与读取接口一致），同时给出时必须相同。 */
         AutomationTemplateBindingRequest: {
-            key: string;
+            key?: string;
+            variable_key?: string;
             card_id: number;
             delivery_count: number;
         };
@@ -2923,6 +2982,15 @@ export interface components {
             max_session_seconds?: number;
             /** @description 是否在 message 事件中携带买家在当前商品下的本地订单阶段；省略时保留已保存的值。 */
             order_context_enabled?: boolean;
+            /**
+             * @description 回复协议：v1 为项目自定义的 Agent 协议；openai、anthropic 直接调用大模型接口；dify、fastgpt 调用 Dify / FastGPT 工作流 Agent 平台（endpoint_url 为用户自定义的平台地址，令牌为应用 API Key，会话记忆由平台维护）。省略时保留已保存的值（新账号为 v1）。
+             * @enum {string}
+             */
+            protocol?: "v1" | "openai" | "anthropic" | "dify" | "fastgpt";
+            /** @description openai/anthropic 协议使用的模型标识；省略时保留已保存的值，v1 协议忽略。 */
+            model?: string;
+            /** @description openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词；省略时保留已保存的值，v1 协议忽略。 */
+            system_prompt?: string;
             token?: components["schemas"]["AgentReplyTokenCommand"];
         };
         AgentReplySettingsResponse: {
@@ -2933,10 +3001,21 @@ export interface components {
             request_timeout_seconds: number;
             max_session_seconds: number;
             order_context_enabled: boolean;
+            /** @enum {string} */
+            protocol: "v1" | "openai" | "anthropic" | "dify" | "fastgpt";
+            model: string;
+            system_prompt: string;
         };
         AgentReplyTestRequest: {
             endpoint_url: string;
             request_timeout_seconds?: number;
+            /**
+             * @description 待测试的协议；省略按 v1 处理。
+             * @enum {string}
+             */
+            protocol?: "v1" | "openai" | "anthropic" | "dify" | "fastgpt";
+            /** @description openai/anthropic 协议待测试的模型标识。 */
+            model?: string;
             token?: components["schemas"]["AgentReplyTokenCommand"];
         };
         AgentReplyTestResponse: {
@@ -3054,7 +3133,11 @@ export interface components {
             price: string;
             original_price: string;
             quantity: number;
-            postage_mode: string;
+            /**
+             * @description 省略或为空按 free 处理；服务端也接受批量铺货使用的同义写法（如 包邮、free_shipping）
+             * @enum {string}
+             */
+            postage_mode: "free" | "distance" | "fixed" | "none";
             postage: string;
             location?: string;
             /** @description 可选的闲鱼类目主键 */
@@ -3523,6 +3606,8 @@ export interface components {
             auto_confirm: boolean;
             auto_consign: boolean;
             auto_bargain: boolean;
+            /** @description 商品售出后是否通过网页端编辑接口自动重新上架；默认关闭，不支持网页端编辑的类目不会上架。 */
+            auto_relist: boolean;
             /**
              * @description 确认发货携带凭证的模式：delivery 卡密/模板全文，fixed 固定文字，none 不携带。
              * @enum {string}
@@ -3537,6 +3622,8 @@ export interface components {
              * @enum {string}
              */
             manual_takeover_scope: "ai" | "all";
+            /** @description 买家分段消息的合并等待秒数：买家最后一条消息之后安静这么久才开始生成 AI/Agent 回复，期间收到的消息会合并成一次请求。 */
+            reply_merge_seconds: number;
             remark: string;
             pause_duration: number;
             paused_until: number;
@@ -3566,6 +3653,8 @@ export interface components {
             auto_confirm?: boolean;
             auto_consign?: boolean;
             auto_bargain?: boolean;
+            /** @description 商品售出后是否通过网页端编辑接口自动重新上架；默认关闭，不支持网页端编辑的类目不会上架。 */
+            auto_relist?: boolean;
             /**
              * @description 确认发货携带凭证的模式；省略时保持原值。
              * @enum {string}
@@ -3580,6 +3669,8 @@ export interface components {
              * @enum {string}
              */
             manual_takeover_scope?: "ai" | "all";
+            /** @description 买家分段消息的合并等待秒数（1–10）；省略时保持原值。 */
+            reply_merge_seconds?: number;
             pause_duration?: number;
             username?: string;
             login_password?: string;
@@ -3653,6 +3744,11 @@ export interface components {
         AIModelsRequest: {
             base_url: string;
             api_key?: string;
+            /**
+             * @description 模型协议；省略时使用系统设置 ai_api_protocol（默认 openai）。
+             * @enum {string}
+             */
+            protocol?: "openai" | "anthropic";
         };
         AIModelsResponse: {
             models: string[];
@@ -3661,6 +3757,11 @@ export interface components {
             base_url: string;
             api_key?: string;
             model?: string;
+            /**
+             * @description 模型协议；省略时使用系统设置 ai_api_protocol（默认 openai）。
+             * @enum {string}
+             */
+            protocol?: "openai" | "anthropic";
         };
         AIConnectionTestResponse: {
             success: boolean;
@@ -4388,6 +4489,43 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        ItemStockResponse: {
+            success: boolean;
+            data: {
+                item_id: string;
+                multi_spec: boolean;
+                /** @description 单规格商品库存；多规格商品为各规格库存之和 */
+                quantity: number;
+                /** @description 多规格商品的规格行，单规格商品为空数组 */
+                skus: {
+                    key: string;
+                    label: string;
+                    /** Format: int64 */
+                    price_cents: number;
+                    quantity: number;
+                }[];
+            };
+        };
+        ItemStockUpdateRequest: {
+            /** @description 单规格商品的新库存 */
+            quantity?: number;
+            /** @description 单规格商品用户看到的原库存 */
+            expected_quantity?: number;
+            /** @description 多规格商品的全部规格行；非空表示按多规格处理 */
+            skus?: {
+                key: string;
+                quantity: number;
+                expected_quantity: number;
+            }[];
+        };
+        ItemStockUpdateResponse: {
+            success: boolean;
+            data: {
+                item_id: string;
+                message: string;
+                cookie_persisted: boolean;
+            };
+        };
         ChatManualTakeoverUpdateRequest: {
             /** @description 人工回复后会话暂停自动回复的分钟数；0 表示关闭。 */
             manual_takeover_minutes?: number;
@@ -4396,20 +4534,48 @@ export interface components {
              * @enum {string}
              */
             manual_takeover_scope?: "ai" | "all";
+            /** @description 买家分段消息的合并等待秒数（1–10）。 */
+            reply_merge_seconds?: number;
         };
         ChatManualTakeoverSettingsResponse: {
             success: boolean;
             manual_takeover_minutes: number;
             /** @enum {string} */
             manual_takeover_scope: "ai" | "all";
+            reply_merge_seconds: number;
         };
         APIAccessTokenCreateRequest: {
             name: string;
             scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage")[];
             /** @default 90 */
             expires_in_days: number;
+            /** @description 每小时写请求上限；0 或省略使用默认值 60 */
+            write_limit_per_hour?: number;
+        };
+        APIAccessTokenAuditEntry: {
+            /** Format: int64 */
+            id: number;
+            method: string;
+            path: string;
+            /** @description 响应状态码；0 表示结果未知 */
+            status: number;
+            /** Format: int64 */
+            created_at: number;
+        };
+        APIAccessTokenAuditResponse: {
+            success: boolean;
+            data: components["schemas"]["APIAccessTokenAuditEntry"][];
+        };
+        APITokenInfoResponse: {
+            success: boolean;
+            prefix: string;
+            scopes: string[];
+            /** @description 0 表示不限 */
+            write_limit_per_hour: number;
         };
         APIAccessTokenSummary: {
+            /** @description 每小时写请求上限；0 表示不限（仅升级前签发的令牌） */
+            write_limit_per_hour: number;
             id: string;
             name: string;
             prefix: string;
@@ -4816,6 +4982,93 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1AccessTokensBytoken_idAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIAccessTokenAuditResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 需要浏览器登录会话 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1TokenInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenInfoResponse"];
+                };
+            };
+            /** @description 浏览器会话没有令牌信息 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8433,6 +8686,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 卡密仍被自动化规则引用 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 统一错误响应 */
             500: {
                 headers: {
@@ -10633,6 +10895,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemPlatformLifecycleErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1ItemsBycookie_idByitem_idStock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cookie_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品当前库存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemStockResponse"];
+                };
+            };
+            /** @description 请求参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 账号不存在或不属于当前用户 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 账号凭证已变化 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品类目暂不支持网页端编辑，请在闲鱼 App 中修改 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 当前平台客户端不支持该能力 */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 平台失败、要求安全验证或账号登录已失效（见 code） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1ItemsBycookie_idByitem_idStock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cookie_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemStockUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 平台已修改库存且账号会话写回成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemStockUpdateResponse"];
+                };
+            };
+            /** @description 请求参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 账号不存在或不属于当前用户 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 账号凭证已变化（account_credential_changed），或库存已在平台侧变化（item_stock_changed） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品类目暂不支持网页端编辑（item_edit_unsupported），请在闲鱼 App 中修改库存 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 当前平台客户端不支持该能力 */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 平台失败、要求安全验证、账号登录已失效，或平台已修改但账号会话写回失败（platform_stock_updated_cookie_persist_failed） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -16976,6 +17414,15 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AI 上游服务读取模型失败的统一错误响应 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

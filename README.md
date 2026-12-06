@@ -74,18 +74,19 @@ links and view data.
 | Automation center | Unpaid-order price changes, paid delivery, staged bargain free shipping, review gifts, review reminders, failure recovery, manual-intervention notifications, and idempotency checkpoints. |
 | Account tasks | Event-driven automatic reviews based on locally recorded buyer-confirmed-receipt events, daily product refresh, manual execution, execution records, and idempotency protection. |
 | Card inventory | Text, batch cards, images, and API delivery, with batch import, quantity, and delay settings. |
-| Product management | Synchronization, manual association, list-card `isSKU`-based single- or multi-variant detection (missing or `false` means single-variant), publishing, image ordering, category lookup, and bulk listing. |
+| Product management | Optional per-account auto relist after sale (web-editable categories only; not for shop accounts), per-item stock adjustment (single- and multi-variant, optimistic concurrency), synchronization, manual association, list-card `isSKU`-based single- or multi-variant detection (missing or `false` means single-variant), publishing, image ordering, category lookup, and bulk listing. |
 | Delivery templates | Ordered multi-message delivery and order, buyer, card, and custom variables. |
 | Resource library | Reusable image library and product templates published to several accounts at once; templates can be imported from Excel (up to 300 rows per import) and bulk-listing sheets can reference shared delivery templates with per-row variables. |
 | Orders | Synchronization, editing, unpaid-order price changes, platform delivery, card resending, and exception handling. |
-| AI replies | OpenAI-compatible APIs, model discovery, end-to-end connection testing, Bargaining Only or Full Service modes, per-product enable/disable and product-specific reference material, custom prompts, bargaining rounds, and discount limits. Optionally gives the AI the buyer's local order stage. |
-| Agent replies | Forwards buyer messages that match no keyword to your own external HTTP agent (protocol v1, optional Bearer token, polling for long-running replies) and sends its text or image replies; it can also receive the buyer's order stage. Falls back to AI and default replies when the agent does not handle the message. |
+| AI replies | OpenAI-compatible or Anthropic APIs, optional buyer-image recognition (Full Service mode), model discovery, end-to-end connection testing, Bargaining Only or Full Service modes, per-product enable/disable and product-specific reference material, custom prompts, bargaining rounds, and discount limits. Optionally gives the AI the buyer's local order stage. |
+| Agent replies | Forwards buyer messages that match no keyword to your own external HTTP agent (protocol v1, optional Bearer token, polling for long-running replies) and sends its text or image replies; it can also receive the buyer's order stage. Falls back to AI and default replies when the agent does not handle the message. The protocol is selectable: besides v1 it connects Dify (cloud or self-hosted) and FastGPT workflow agents with a user-defined address (the platform keeps conversation memory), or calls an OpenAI-compatible or Anthropic model API directly (single request, buyer images attached). Buyer messages split across several chats are merged into one request per configurable wait. |
 | Manual takeover | After you reply to a buyer yourself, automatic replies (AI only, or all) pause in that conversation for a configurable time; keyword rules can notify you when a buyer asks for a human. |
 | Light and dark themes | Follow-system, light and dark themes switchable from the sidebar or mobile “More” drawer and remembered per browser; the brand blue stays the same and dark backgrounds are neutral gray. |
 | Dashboard and sales | Active accounts, orders, revenue, and card inventory, plus sales statistics by period. |
 | Runtime logs | Administrator-only in-memory log viewer with level, source, and keyword filters; entries carry caller, route, run, and request IDs and are redacted. |
 | Request pacing | Per-account MTOP pacing, bounded batches that stop on risk control, and an account-level block of automatic reviews and polishing after a risk hit. |
-| Notifications | Bark, DingTalk, Feishu, WeCom, Telegram, email, and custom Webhooks. |
+| Notifications | Bark, DingTalk, Feishu, WeCom, Telegram, email, custom Webhooks, and the Agent event channel. |
+| AI Agent operation | `ydxianyu-cli` (`npm install -g @ydisks/ydxianyu-cli`, published with formal releases) and an operator Skill for shell-capable agents, signed agent event push, and per-token hourly write budgets with audit. See [AI Agent access](docs/wiki/AI-Agent-CLI.md). |
 | Storage and security | SQLite/MySQL/PostgreSQL, embedded Goose migrations, AES-256-GCM sensitive-field encryption, log redaction, and outbound-address validation. |
 | Container deployment | PostgreSQL 17, health checks, persistent volumes, and multi-architecture GHCR images. |
 
@@ -218,6 +219,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ~~~
 

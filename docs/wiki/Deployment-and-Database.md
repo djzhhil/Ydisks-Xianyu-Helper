@@ -13,6 +13,8 @@
 
 All three databases run embedded migrations automatically at application startup. Connection precedence is `DATABASE_URL` > `-db-url` > `-db`. Back up a production database before upgrading it.
 
+> **MySQL 9.x**: the community server handles foreign keys in the SQL layer by default, and upstream bug [#121367](https://bugs.mysql.com/bug.php?id=121367) makes some multi-level cascade deletes skip rows. The application deletes the affected data itself when an account is removed and cleans up previously orphaned rule actions during upgrade, so no database setting needs to change. Deleting account rows by hand in the database is still affected.
+
 ## Docker + PostgreSQL (recommended)
 
 1. Copy configuration: `cp .env.example .env`.
@@ -34,7 +36,8 @@ The source service defaults to `-addr :59188` and listens on all interfaces. Doc
 
 Git tags are the source of release versions. A release tag must use the `v1.2.3` format, point to a commit already included in `main`, and be the highest release-tag version in the repository (an older version tag is rejected so it cannot overwrite `latest`).
 
-After a release tag is pushed, `.github/workflows/release.yml` builds desktop packages and Docker images from that tag; it does not reuse artifacts built earlier from `main`. After build, Chromium launch, and `/health` checks pass, the `production-release` Environment still requires manual approval. Only after approval does the workflow create the GitHub Release, upload packages and `SHA256SUMS`, and update release image tags.
+After a release tag is pushed, `.github/workflows/release.yml` builds desktop packages and Docker images from that tag; it does not reuse artifacts built earlier from `main`. After build, Chromium launch, and `/health` checks pass, the `production-release` Environment still requires manual approval. Only after approval does the workflow create the GitHub Release, upload packages, per-platform CLI archives, the operator Skill and `SHA256SUMS`, and update release image tags.
+When the repository variable `NPM_PUBLISH=true` is set, the same version of the CLI is then published to npm (`@ydisks/ydxianyu-cli`).
 
 The GitHub Release body uses the short SHA and complete commit message (subject and body) of the tagged commit. It does not expand all history between tags. Re-running the same tag updates the body and replaces attachments.
 
@@ -65,7 +68,7 @@ On first install the Linux script writes a randomly generated `XIANYU_DATA_KEY` 
 
 Data and log locations are `C:\ProgramData\YdisksXianyuHelper` on Windows, `~/Library/Application Support/YdisksXianyuHelper` and `~/Library/Logs/YdisksXianyuHelper` on macOS, and `/var/lib/ydisks-xianyu-helper` and `/var/log/ydisks-xianyu-helper` on Linux. Select a CPU-matching arm64 or amd64 package on macOS. Install Linux packages on the same architecture as the host; the installer does not use QEMU.
 
-Local macOS packaging must build the frontend and three executables before calling the single packaging script. If runtime files are missing, the script prepares the matching driver, Chromium, and headless shell from the local Playwright cache:
+Local macOS packaging must build the frontend and four executables before calling the single packaging script. If runtime files are missing, the script prepares the matching driver, Chromium, and headless shell from the local Playwright cache:
 
 ```bash
 npm ci --prefix frontend
@@ -74,6 +77,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 

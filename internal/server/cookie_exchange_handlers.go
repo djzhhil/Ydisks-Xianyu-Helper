@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	accountapp "xianyu-go/internal/application/account"
 	"xianyu-go/internal/auth"
+	"xianyu-go/internal/logsafe"
 )
 
 // exchangeBodyLimit 是增量请求最大字节数，防止大头部占用内存。
@@ -215,7 +217,7 @@ func validateExchangeUpdates(request exchangeUpdatesDTO, now time.Time) ([]accou
 	return batches, true
 }
 
-// cookieExchangeError 将 err 映射为 w、r 的统一错误，禁止传递底层秘密文本。
+// cookieExchangeError 将 err 映射为 w、r 的统一错误；内部故障只记录类型和稳定摘要，原始凭证及底层文本不进入日志或响应。
 func cookieExchangeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, accountapp.ErrForbidden):
@@ -227,6 +229,6 @@ func cookieExchangeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, accountapp.ErrCookieSnapshotUnavailable):
 		writeErrCode(w, http.StatusConflict, "cookie_snapshot_unavailable", "缺少完整 Cookie 快照", middleware.GetReqID(r.Context()))
 	default:
-		writeErrRequest(w, r, http.StatusInternalServerError, "Cookie 交换失败")
+		writeInternalErrRequest(w, r, http.StatusInternalServerError, "Cookie 交换失败", fmt.Errorf("授权 Cookie 交换内部失败：type=%T fingerprint=%s", err, logsafe.ID(err.Error())))
 	}
 }

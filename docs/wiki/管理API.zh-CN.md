@@ -27,8 +27,10 @@
 控制台主导航新增独立的「API 管理」页面。令牌代表当前 Ydisks 用户，不包含闲鱼 Cookie，也不会获得管理员权限。
 
 - `GET /api/v1/access-tokens`：读取当前用户已签发令牌的摘要。
-- `POST /api/v1/access-tokens`：签发令牌，请求字段为 `name`、`scopes` 和可选的 `expires_in_days`（默认 90 天，范围 1–365 天）。
+- `POST /api/v1/access-tokens`：签发令牌，请求字段为 `name`、`scopes` 和可选的 `expires_in_days`（默认 90 天，范围 1–365 天）、`write_limit_per_hour`（每小时写请求预算，默认 60，范围 1–3600）。
 - `DELETE /api/v1/access-tokens/{token_id}`：撤销当前用户拥有的令牌。撤销后，新请求立即失效。
+- `GET /api/v1/access-tokens/{token_id}/audit`：读取某令牌最近 200 条写请求记录（保留 30 天）。
+- `GET /api/v1/token-info`：携带 Bearer 令牌调用，返回该令牌的前缀、权限和写预算，不要求任何 scope。
 - 明文令牌只在签发响应中返回一次；服务端只保存 SHA-256 摘要。列表不返回明文或摘要。
 
 调用时使用标准 Bearer 请求头：
@@ -36,6 +38,8 @@
 ```http
 Authorization: Bearer ydk_live_…
 ```
+
+令牌发起的写请求会记入审计并计入每小时预算，超出返回 429 与 `Retry-After`。命令行接入见[AI Agent 接入](AI-Agent-CLI.zh-CN)。
 
 ### 快速调用示例
 
@@ -75,14 +79,14 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 | `items:publish` | 单商品发布、批量发布预检/启动、取消批次和重试失败行。 |
 | `items:unpublish` | 将当前用户拥有的商品从闲鱼平台下架；不删除平台商品或本地记录。 |
 | `orders:read` | 读取订单列表和详情，**包含订单已有的收件人姓名、电话和地址**；不开放已发货卡密接口。 |
-| `chat:read` | 读取聊天会话、消息正文、商品上下文、快捷回复和买家备注。 |
+| `chat:read` | 读取聊天会话、消息正文、商品上下文、快捷回复和买家备注。**消息正文包含已发给买家的卡密和发货内容。** |
 | `chat:send` | 通过现有聊天应用发送普通文本消息。 |
 | `chat:takeover` | 仅修改人工回复后的暂停时长和范围，不允许写入账号凭据或 Cookie。 |
 | `replies:manage` | 管理 AI/商品 AI 设置、关键词、商品首次回复、默认回复和外部 Agent 回复配置。 |
 | `automation:read` | 读取自动化规则、异常、自动化审计事件、账号任务设置和运行记录。 |
 | `automation:manage` | 管理自动化规则和发货模板，更新/手动触发现有账号任务，处理待处理运行和任务。 |
 
-授权由 HTTP 方法和路径共同决定。未明确加入白名单的接口即使属于同一用户，也会返回 403。浏览器 Cookie 会话行为不变。API 令牌不能调用管理员接口、账号登录/凭据更新、系统设置、卡密秘密、通知渠道秘密或令牌管理接口。
+授权由 HTTP 方法和路径共同决定。未明确加入白名单的接口即使属于同一用户，也会返回 403。浏览器 Cookie 会话行为不变。API 令牌不能调用管理员接口、账号登录/凭据更新、系统设置、卡密库存与订单已发卡密接口、通知渠道秘密或令牌管理接口。已经通过聊天发出的卡密仍可用 `chat:read` 从消息记录读到；`automation:manage` 虽没有直接的发货与改价接口，但能通过自动化规则和异常处理间接触发发卡、确认发货和改价。
 
 ### 账号详情与账号任务
 
@@ -104,7 +108,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 ### AI 客服与 Agent 回复
 
 - `GET/PUT /api/v1/settings/ai-reply/{cookie_id}`：读取/更新账号 AI 回复配置。
-- `GET/PUT /api/v1/agent-replies/{cookie_id}`：读取/更新账号外部 Agent 回复配置。
+- `GET/PUT /api/v1/agent-replies/{cookie_id}`：读取/更新账号外部 Agent 回复配置；配置另含 `protocol`（`v1` 默认、`openai`、`anthropic`、`dify`、`fastgpt`；后两者的 `endpoint_url` 是用户自定义的平台地址，令牌是应用 API Key）、`model` 与 `system_prompt`（写入时省略表示保留已存值）。`POST /api/v1/settings/ai-models` 与 `/ai-test` 可选携带 `protocol`（`openai`/`anthropic`，缺省取已保存的 `ai_api_protocol`），测试请求可携带 `protocol` 与 `model`。API 地址为空或格式错误、未选择模型时这两个接口返回 `400` 并附原因；调用 AI 服务失败时返回 `502` 并附原因；本地设置读取或审计写入失败时返回 `500`。
 - `POST /api/v1/agent-replies/{cookie_id}/test`：按提交的地址和令牌草稿测试 Agent 连接。令牌写入支持 `retain`、`replace`、`clear`；读取响应只返回 `token_configured`，不会返回令牌明文。
 - 现有回复优先级和 Agent 协议见[自动化发货与回复](自动化发货与回复.zh-CN)。本次只通过 API 暴露现有 AI/关键词/Agent 能力，不创建第二套回复 Worker。
 
@@ -113,7 +117,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 - `GET /api/v1/chat/sessions?account_id={cookie_id}`：读取账号会话；需要刷新平台联系人时可传 `refresh=1`。
 - `GET /api/v1/chat/messages?account_id={cookie_id}&chat_id={chat_id}`：读取消息历史。
 - `POST /api/v1/chat/messages`：发送文本消息，请求至少包含 `account_id`、`chat_id`、`peer_user_id`、`text`。该接口走普通外发路径，会沿用现有人工消息识别；当账号设置了人工接管暂停时，可能暂停 AI/Agent 自动回复。
-- `PUT /api/v1/chat/manual-takeover/{cookie_id}`：只更新人工介入暂停设置，字段为 `manual_takeover_minutes`（0–1440）和 `manual_takeover_scope`（`ai` 或 `all`）。
+- `PUT /api/v1/chat/manual-takeover/{cookie_id}`：只更新人工介入暂停设置，字段为 `manual_takeover_minutes`（0–1440）、`manual_takeover_scope`（`ai` 或 `all`）和 `reply_merge_seconds`（买家消息合并等待秒数，1–10）。
 - `chat:read` 提供 HTTP 会话/消息查询，不开放 WebSocket 实时订阅。外部调用方应按需查询，不要高频刷新平台历史。
 - 外部机器人自动回复应配置现有 Agent 回复接口（`agent-replies`）并遵循既有 Agent 协议；不要把 `chat:send` 当作自动回复发送端，否则会被人工外发识别。
 

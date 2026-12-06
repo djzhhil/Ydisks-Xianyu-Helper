@@ -26,8 +26,12 @@ Notes:
 The console now provides a dedicated **API Management** page in the main navigation. A signed token represents the current Ydisks user; it does not expose any Xianyu Cookie.
 
 - `GET /api/v1/access-tokens` lists the current user's token summaries.
-- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default; 1–365 days allowed). The plaintext `token` is returned once, only in the creation response.
+- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default; 1–365 days allowed) and `write_limit_per_hour` (hourly write budget, 60 by default; 1–3600 allowed). The plaintext `token` is returned once, only in the creation response.
 - `DELETE /api/v1/access-tokens/{token_id}` revokes a token owned by the current user. New Bearer requests using it are rejected immediately.
+- `GET /api/v1/access-tokens/{token_id}/audit` returns the latest 200 write requests of a token (kept for 30 days).
+- `GET /api/v1/token-info` is called with a Bearer token and returns its prefix, scopes and write budget; no scope is required.
+
+Write requests made with a token are audited and counted against the hourly budget; over budget returns 429 with `Retry-After`. Command-line access is described in [AI Agent access](AI-Agent-CLI).
 
 Token-management endpoints require a browser Cookie session and cannot be called with an API token. The server stores only the token's SHA-256 digest. List responses expose `id`, `name`, `prefix`, `scopes`, and creation/expiry/last-used/revocation times; they never expose the digest or plaintext. Send the token in the standard header:
 
@@ -44,18 +48,18 @@ Authorization: Bearer ydk_live_…
 | `items:publish` | Publish a single item, preview/start a batch, cancel a batch, and retry failed rows. |
 | `items:unpublish` | Unlist an item owned by the current user on Xianyu; it does not delete the platform item or local record. |
 | `orders:read` | Read order lists and details, including stored recipient name, phone, and address; delivered-card endpoints are excluded. |
-| `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. |
+| `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. **Message text includes card secrets and delivery content already sent to buyers.** |
 | `chat:send` | Send ordinary text messages through the existing chat application. |
 | `chat:takeover` | Update only the manual-intervention pause duration and scope; account credentials and Cookie fields are not writable. |
 | `replies:manage` | Manage AI and item-level AI settings, keyword, item, first-contact, default, and external Agent reply settings. |
 | `automation:read` | Read automation rules, issues, audit events, account-task settings, and task runs. |
 | `automation:manage` | Manage automation rules and delivery templates, update and trigger existing account tasks, and resolve pending runs/tasks. |
 
-Authorization is enforced by HTTP method and path. An endpoint not explicitly included in the external-token allowlist returns 403 even when the token belongs to the same user. Existing browser Cookie behavior is unchanged. API tokens never receive administrator privileges and cannot call account login, credential updates, system settings, card-secret, notification-secret, or token-management endpoints.
+Authorization is enforced by HTTP method and path. An endpoint not explicitly included in the external-token allowlist returns 403 even when the token belongs to the same user. Existing browser Cookie behavior is unchanged. API tokens never receive administrator privileges and cannot call account login, credential updates, system settings, card-inventory or delivered-card, notification-secret, or token-management endpoints. Card secrets already sent through chat can still be read from message history with `chat:read`; and although `automation:manage` has no direct shipping or price endpoint, it can indirectly trigger card delivery, confirm-shipment and price changes through automation rules and issue resolution.
 
 ### Manual intervention and scheduled tasks
 
-- `PUT /api/v1/chat/manual-takeover/{cookie_id}` uses `chat:takeover` to update the post-human-reply pause window (0–1440 minutes) and scope (`ai` or `all`). This narrow endpoint does not accept Cookie, login-password, or other account fields. Actual human messages continue to be recognized by the existing chat-send/message-echo path; no second takeover state system is introduced.
+- `PUT /api/v1/chat/manual-takeover/{cookie_id}` uses `chat:takeover` to update the post-human-reply pause window (0–1440 minutes) scope (`ai` or `all`) and the buyer-message merge wait `reply_merge_seconds` (1–10). This narrow endpoint does not accept Cookie, login-password, or other account fields. Actual human messages continue to be recognized by the existing chat-send/message-echo path; no second takeover state system is introduced.
 - `POST /api/v1/chat/messages` uses the normal outbound-message path and preserves existing human-message detection. If a manual-takeover pause is configured, it may pause AI/Agent auto-replies. Configure the existing `agent-replies` integration for automated bot replies; do not use `chat:send` as the bot delivery path.
 - `GET /api/v1/accounts/{cid}` is available under `accounts:read` and returns safe account details, including manual-intervention settings. Account writes, credentials, Cookie, and login-information endpoints remain browser-session only.
 - `GET/PUT /api/v1/account-tasks/{cid}`, `GET /api/v1/account-tasks/{cid}/runs`, and `POST /api/v1/account-tasks/{cid}/run` expose existing account-task settings, run history, and manual trigger for existing auto-rating/auto-polish tasks. This is not scheduled product publishing.
@@ -73,11 +77,11 @@ The external token scopes expose the following existing application routes; thes
 - `GET /api/v1/accounts/{cid}` reads a safe account detail summary.
 - `GET/PUT /api/v1/account-tasks/{cid}` reads/updates existing account-task settings; `GET /api/v1/account-tasks/{cid}/runs` reads task runs; `POST /api/v1/account-tasks/{cid}/run` manually triggers the existing auto-polish/auto-rate task.
 - `GET/PUT /api/v1/settings/ai-reply/{cookie_id}` manages the existing account AI reply settings.
-- `GET/PUT /api/v1/agent-replies/{cookie_id}` manages the existing external Agent reply settings. The read response includes `token_configured`, never the saved token plaintext. `POST /api/v1/agent-replies/{cookie_id}/test` tests an endpoint/token draft before saving.
+- `GET/PUT /api/v1/agent-replies/{cookie_id}` manages the existing external Agent reply settings. The read response includes `token_configured`, never the saved token plaintext. `POST /api/v1/agent-replies/{cookie_id}/test` tests an endpoint/token draft before saving. Settings also carry `protocol` (`v1` default, `openai`, `anthropic`, `dify`, `fastgpt`; for the last two `endpoint_url` is the user-defined platform address and the token is the app API key), `model` and `system_prompt` (omitted on write = keep the stored value); the test request accepts `protocol` and `model`. `POST /api/v1/settings/ai-models` and `/ai-test` accept an optional `protocol` (`openai`/`anthropic`; default is the saved `ai_api_protocol`). Both return `400` with the reason for a missing or malformed API address or a missing model, `502` with the reason when the call to the AI service fails, and `500` when reading local settings or writing the audit record fails.
 - `GET /api/v1/chat/sessions?account_id={cookie_id}` reads chat sessions; `refresh=1` requests a refresh through the existing platform-contact path.
 - `GET /api/v1/chat/messages?account_id={cookie_id}&chat_id={chat_id}` reads message history.
 - `POST /api/v1/chat/messages` sends text using the existing chat application. Its request includes `account_id`, `chat_id`, `peer_user_id`, and `text`.
-- `PUT /api/v1/chat/manual-takeover/{cookie_id}` updates the narrow manual-takeover settings: `manual_takeover_minutes` and `manual_takeover_scope`.
+- `PUT /api/v1/chat/manual-takeover/{cookie_id}` updates the narrow manual-takeover settings: `manual_takeover_minutes`, `manual_takeover_scope` and `reply_merge_seconds`.
 
 ### Agent integration
 

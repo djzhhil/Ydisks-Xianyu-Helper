@@ -311,6 +311,8 @@ func TestCookieExchangeReaderSimulation(t *testing.T) {
 
 // TestCookieExchangeTransportFailures 用 t 验证读取故障与存储故障的 HTTP 状态，错误正文不得含 Cookie 或底层秘密。
 func TestCookieExchangeTransportFailures(t *testing.T) {
+	// logs 捕获故障诊断，验证内部错误可追踪且虚构凭证不会进入日志。
+	logs := captureDefaultLogger(t)
 	// srv、store、cleanup 是隔离的 transport 夹具。
 	srv, store, cleanup := newTestServer(t)
 	defer cleanup()
@@ -361,4 +363,7 @@ func TestCookieExchangeTransportFailures(t *testing.T) {
 		t.Fatal("存储失败应脱敏 500")
 	}
 	assertOpenAPIResponse(t, updateReq, updateResult)
+	if strings.Contains(logs.String(), "fixture-sensitive") || !strings.Contains(logs.String(), "Cookie 交换内部失败") || !strings.Contains(logs.String(), "fingerprint=") {
+		t.Fatal("内部故障日志必须保留诊断摘要且不含敏感文本")
+	}
 }

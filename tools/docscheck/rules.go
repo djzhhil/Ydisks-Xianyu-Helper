@@ -95,7 +95,7 @@ var tokenRules = []tokenRule{
 	{
 		name:    "批量铺货邮费模式及别名必须出现在批量铺货页",
 		sources: []string{"internal/application/items/batch_preview.go"},
-		scope:   regexp.MustCompile(`(?s)func normalizePostageMode\(.*?\n\}`),
+		scope:   regexp.MustCompile(`(?s)func NormalizePostageMode\(.*?\n\}`),
 		pattern: regexp.MustCompile(`"([^"]+)"`),
 		docs:    []string{"批量铺货.zh-CN.md", "Bulk-Listing.md"},
 	},
@@ -274,6 +274,7 @@ var pagePairs = []zhEnPair{
 	{"AI、通知与运维.zh-CN.md", "AI-Notifications-and-Operations.md"},
 	{"通知事件参考.zh-CN.md", "Notification-Events.md"},
 	{"管理API.zh-CN.md", "Admin-API.md"},
+	{"AI-Agent-CLI.zh-CN.md", "AI-Agent-CLI.md"},
 	{"仪表盘.zh-CN.md", "Dashboard.md"},
 	{"销售统计.zh-CN.md", "Sales-Statistics.md"},
 	{"风控处理.zh-CN.md", "Risk-Control-Troubleshooting.md"},

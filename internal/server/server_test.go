@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -30,20 +31,27 @@ import (
 
 func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer 构造已完成迁移且带固定管理员数据的 HTTP 测试服务器。
 	t.Helper()
+	return newTestServerWithCenter(t, nil)
+}
+
+// newTestServerWithCenter 与 newTestServer 相同，但可注入自动化中心；buildCenter 为 nil 时不启用账号任务执行器。
+func newTestServerWithCenter(t *testing.T, buildCenter func(*db.Store) *automation.Center) (*Server, *db.Store, func()) {
+	t.Helper()
 	dbPath := serverTestDatabasePath(t)      // dbPath 是已完成迁移且仅供当前测试使用的 SQLite 文件路径。
 	d, err := openServerTestDatabase(dbPath) // d 是当前测试连接；err 表示打开独立副本失败的原因。
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	// store 是当前测试数据库的 repository 聚合入口。
-	store := db.NewStore(d, db.DialectSQLite)
-	// 管理员和测试账号已经在共享 SQLite 模板中预置，避免每个测试重复执行 bcrypt。
-	// 一个账号的 cookie 夹具由模板初始化阶段写入当前测试副本。
-	// admin 账户的查询由各测试通过登录接口按需验证。
-	// 当前测试副本保持模板中的固定账号数据不变。
-	// 具体测试可以在自己的请求流程中修改这些副本数据。
+	return newTestServerOnStore(t, d, db.DialectSQLite, buildCenter)
+}
 
-	// mgr 是使用空处理器的测试账号管理器。
+// newTestServerOnStore 在已迁移并写入基础数据的连接上装配测试服务器；返回的清理函数关闭连接。
+func newTestServerOnStore(t *testing.T, d *sql.DB, dialect db.Dialect, buildCenter func(*db.Store) *automation.Center) (*Server, *db.Store, func()) {
+	t.Helper()
+	// store 是按连接方言构造的仓储聚合。
+	store := db.NewStore(d, dialect)
+
+	// mgr 是不启动任何账号运行时的账号管理器。
 	mgr := account.NewManager(store, noopHandler{}, nil)
 	// srv 是未启用聊天服务的基础测试 HTTP 服务。
 	// orderDependencies 保存订单应用服务专用的测试装配能力，确保 Server 不从通用容器回退读取订单依赖。
@@ -82,12 +90,20 @@ func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer
 	if chatDependencies == nil || systemDependencies == nil || databaseHealth == nil || adminSettingsDependencies == nil {
 		t.Fatal("显式 Server 依赖构造失败")
 	}
+	// autoCenter 是调用方注入的自动化中心；默认不启用。
+	var autoCenter *automation.Center
+	// taskRunner 是账号任务手动执行端口。
+	taskRunner := adapter.NewAccountTaskRunner(nil)
+	if buildCenter != nil {
+		autoCenter = buildCenter(store)
+		taskRunner = adapter.NewAccountTaskRunner(autoCenter)
+	}
 	// transportApplications 是测试组合根构造的 transport-facing 应用服务集合。
 	transportApplications, transportApplicationsErr := adapter.NewTransportApplicationServices(adapter.TransportApplicationServiceOptions{
 		AutomationDependencies:    automationDependencies,
 		MiscDependencies:          miscDependencies,
 		AdminSettingsDependencies: adminSettingsDependencies,
-		AccountTaskRunner:         adapter.NewAccountTaskRunner(nil),
+		AccountTaskRunner:         taskRunner,
 		ModelClient:               adapter.NewAIModelClient(),
 		RuntimeLogSource:          adapter.NewRuntimeLogSource(logging.CurrentRuntimeBuffer()),
 	})
@@ -104,7 +120,7 @@ func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer
 	// authentication 保存测试 HTTP 会话中间件需要的认证服务。
 	authentication := &auth.Service{Store: store}
 	// srv、err 保存测试 HTTP 服务构造结果及失败原因。
-	srv, err := newTestServerFromComposition(authentication, mgr, nil, nil, nil, orderDependencies, accountDependencies, itemDependencies, chatDependencies, automationDependencies, transportApplications, platformDependencies, databaseHealth, orderReconciliationRecovery)
+	srv, err := newTestServerFromComposition(authentication, mgr, autoCenter, nil, nil, orderDependencies, accountDependencies, itemDependencies, chatDependencies, automationDependencies, transportApplications, platformDependencies, databaseHealth, orderReconciliationRecovery)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -373,7 +389,7 @@ func testServerDependencies(authentication *auth.Service, databaseHealth Databas
 		Orders: testOrdersTransport{services: ports.Orders}, OrderRefreshJobs: testOrderRefreshJobsTransport{service: ports.OrderRefreshJobs}, ItemSinglePublish: ports.ItemSinglePublish,
 		ItemBatchPreview: ports.ItemBatchPreview, ItemBatchManagement: ports.ItemBatchManagement, ItemCategoryRecommendation: ports.ItemCategoryRecommendation,
 		ItemBatchPreviewPersistence: ports.ItemBatchPreviewPersistence, ItemBatchLocalPublish: ports.ItemBatchLocalPublish,
-		ItemSync: ports.ItemSync, ItemCatalog: ports.ItemCatalog, ItemCatalogMutation: ports.ItemCatalogMutation, ItemPlatformLifecycle: ports.ItemPlatformLifecycle, ItemAISettings: ports.ItemAISettings,
+		ItemSync: ports.ItemSync, ItemCatalog: ports.ItemCatalog, ItemCatalogMutation: ports.ItemCatalogMutation, ItemPlatformLifecycle: ports.ItemPlatformLifecycle, ItemStock: ports.ItemStock, ItemAISettings: ports.ItemAISettings,
 		AccountLogin: testAccountLoginAdapter{service: ports.AccountLogin}, QRLogin: testQRLoginAdapter{service: ports.QRLogin},
 		SessionRecovery: testSessionRecoveryAdapter{handler: sessionRecovery}, PlatformCredentials: ports.PlatformCredentials,
 		Authentication: ports.Authentication, LoginAudit: ports.LoginAudit, PasswordLogin: ports.PasswordLogin, AccountDelete: ports.AccountDelete,

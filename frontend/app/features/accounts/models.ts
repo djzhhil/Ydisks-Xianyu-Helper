@@ -19,6 +19,8 @@ export interface AccountDetail {
   auto_consign: boolean;
   /** 砍价“待刀成”阶段是否自动调用免拼接口。 */
   auto_bargain: boolean;
+  /** 商品售出后是否自动通过网页端编辑接口重新上架；旧后端可能缺失，按关闭处理。 */
+  auto_relist?: boolean;
   /** 确认发货携带凭证的模式；adapter 已归一，缺失时按 delivery 处理。 */
   consign_proof_mode?: ConsignProofMode;
   /** 固定文字模式下提交给平台的用户自填文字。 */
@@ -27,6 +29,8 @@ export interface AccountDetail {
   manual_takeover_minutes?: number;
   /** 人工介入暂停范围；adapter 已归一，缺失时按 ai 处理。 */
   manual_takeover_scope?: ManualTakeoverScope;
+  /** 买家分段消息的合并等待秒数（1–10）；adapter 已归一，旧后端缺失时按 3 处理。 */
+  reply_merge_seconds?: number;
   /** 用户为账号设置的备注。 */
   remark?: string;
   /** 自动回复暂停时长，单位为分钟。 */
@@ -146,7 +150,7 @@ export interface AIReplySettings {
 }
 
 /** 由当前 feature adapter 归一后的 NotificationChannelType UI 模型；不直接暴露 HTTP DTO。 */
-export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email';
+export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email' | 'agent_event';
 
 /** notificationChannelTypeLabel 把账号编辑页的通知渠道类型转换为用户可读名称；未知类型保持原值便于诊断。 */
 export const notificationChannelTypeLabel = (type: NotificationChannelType | string): string => {
@@ -159,6 +163,7 @@ export const notificationChannelTypeLabel = (type: NotificationChannelType | str
     case 'wechat': return '企业微信机器人';
     case 'telegram': return 'Telegram';
     case 'email': return '邮件';
+    case 'agent_event': return 'Agent 事件';
     default: return String(type);
   }
 };
@@ -173,6 +178,8 @@ export type NotificationEventType =
   | 'manual_intervention_required'
   | 'chat_manual_requested'
   | 'chat_message_received'
+  | 'chat_unanswered'
+  | 'publish_batch_finished'
   | 'system_error';
 
 /** 由当前 feature adapter 归一后的 NotificationChannel UI 模型；不直接暴露 HTTP DTO。 */
@@ -219,6 +226,8 @@ export interface AccountSummaryResponse {
   auto_consign: boolean;
   /** 砍价“待刀成”阶段是否自动调用免拼接口。 */
   auto_bargain: boolean;
+  /** 商品售出后是否自动通过网页端编辑接口重新上架；旧后端可能缺失，按关闭处理。 */
+  auto_relist?: boolean;
   /** 确认发货凭证模式；旧后端可能缺失。 */
   consign_proof_mode?: string;
   /** 固定文字模式的凭证文本；旧后端可能缺失。 */
@@ -227,6 +236,8 @@ export interface AccountSummaryResponse {
   manual_takeover_minutes?: number;
   /** 人工介入暂停范围；旧后端可能缺失。 */
   manual_takeover_scope?: string;
+  /** 合并等待秒数；旧后端可能缺失。 */
+  reply_merge_seconds?: number;
   /** 账号备注。 */
   remark: string;
   /** 自动回复暂停时长，单位为分钟。 */

@@ -7,6 +7,7 @@ Card,
 ShippingRule,
 ShippingVariant,
 } from './api';
+import { summarizeReviewPlan } from './reviewPlan';
 import type { TriggerMeta } from './types';
 
 // triggerMeta 是自动化触发类型的统一展示元数据，供列表和编辑器复用。
@@ -38,7 +39,7 @@ export const triggerMeta: Record<AutomationTriggerType, TriggerMeta> = {
   review_missing_timeout: {
     label: '超时未评价求评价',
     shortLabel: '求评价',
-    description: '计划任务扫描已发货未评价订单，到期后发送求评价文案。',
+    description: '计划任务扫描未评价订单（可按发货或确认收货计时），到期后依次发送引导语、好评文案和复制提示。',
     flow: ['计划任务扫描', '已发货未评价', '达到等待时间', '发送提醒'],
     accent: 'amber',
     icon: Clock3,
@@ -113,16 +114,19 @@ export const reviewLookbackHours = (raw?: string) => {
 };
 
 // buildReviewConfig 规范化求评价规则的时间参数，并应用编辑器的局部修改。
-export const buildReviewConfig = (raw?: string, patch: Record<string, number> = {}) => {
+export const buildReviewConfig = (raw?: string, patch: Record<string, number | string> = {}) => {
   // current 是求评价配置的已有字段。
   const current = parseJSONObject(raw);
   // lookback 仅在用户显式配置过时写回，未配置时保持后端按其他字段推导的默认窗口。
   const lookback = Number(current.max_lookback_hours) > 0 ? { max_lookback_hours: Number(current.max_lookback_hours) } : {};
+  // basis 是首次等待的计时起点：completed 为买家确认收货，其余按发货计时（缺省，兼容历史规则）。
+  const basis = current.basis === 'completed' ? { basis: 'completed' } : {};
   return JSON.stringify({
     after_shipped_hours: Number(current.after_shipped_hours || 72),
     repeat_interval_hours: Number(current.repeat_interval_hours || 24),
     max_attempts: Number(current.max_attempts || 1),
     ...lookback,
+    ...basis,
     ...patch,
   });
 };
@@ -210,10 +214,7 @@ export const actionSummary = (rule: ShippingRule) => {
     return target ? `拍下后改价为 ¥${target}` : '未配置目标价格';
   }
   if (rule.trigger_type === 'review_missing_timeout') {
-    return rule.actions?.find(
-      // 文案动作匹配器只查找发送文字动作。
-      action => action.action_type === 'send_text',
-    )?.message_template || '发送求评价文案';
+    return summarizeReviewPlan(rule.actions);
   }
   // cards 是当前规则中的卡密或模板动作列表。
   const cards = (rule.actions || []).filter(
@@ -255,3 +256,12 @@ export const withAllItemsConfirmation = (raw: string | undefined, confirmed: boo
 /** needsAllItemsConfirmation 判断 rule 是否为尚未确认的账号级付款发货规则，用于列表提示和避免误认已启用。 */
 export const needsAllItemsConfirmation = (rule: Partial<ShippingRule>): boolean =>
   (rule.trigger_type || 'order_paid') === 'order_paid' && !rule.item_id && parseJSONObject(rule.config_json).allow_all_items !== true;
+
+// variantPatchForCreatedCard 生成把新建卡密回填到发货规格的字段补丁；variableKey 非空时回填模板变量绑定，否则回填卡密库存。
+export const variantPatchForCreatedCard = (variant: ShippingVariant, cardId: number, variableKey?: string): Partial<ShippingVariant> => {
+  if (variableKey === undefined) return { card_id: cardId };
+  return { template_bindings: (variant.template_bindings || []).map(/* binding 是当前规格已有的变量绑定。 */ binding => binding.variable_key === variableKey ? { ...binding, card_id: cardId } : binding) };
+};
+
+// canUseCreatedCard 判断新建的卡密能否被发起位置使用：必须已启用且（API 卡密）配置就绪；模板变量绑定不支持图片卡密。
+export const canUseCreatedCard = (card: Card | undefined, variableKey?: string): boolean => !!card && isDeliveryCardReady(card) && (variableKey === undefined || card.type !== 'image');
